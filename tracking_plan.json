@@ -1,0 +1,19 @@
+{
+  "note": "Tracking plan for the synthetic shop, in GA4 recommended-event terms. The audit checks captures against this file.",
+  "currency": "EUR",
+  "items_required": {"item_id": "string", "item_name": "string", "price": "number", "quantity": "number"},
+  "events": {
+    "page_view":         {"steps": ["home", "product", "cart", "checkout", "purchase"], "params": {"page_title": "string"}},
+    "view_item_list":    {"steps": ["home"], "params": {"item_list_name": "string", "items": "items"}},
+    "view_item":         {"steps": ["product"], "params": {"currency": "currency", "value": "number", "items": "items"}},
+    "add_to_cart":       {"steps": ["product"], "params": {"currency": "currency", "value": "number", "items": "items"}},
+    "view_cart":         {"steps": ["cart"], "params": {"currency": "currency", "value": "number", "items": "items"}},
+    "begin_checkout":    {"steps": ["cart"], "params": {"currency": "currency", "value": "number", "items": "items"}},
+    "add_shipping_info": {"steps": ["checkout"], "params": {"currency": "currency", "value": "number", "shipping_tier": "string", "items": "items"}},
+    "add_payment_info":  {"steps": ["checkout"], "params": {"currency": "currency", "value": "number", "items": "items"}},
+    "purchase":          {"steps": ["purchase"], "params": {"transaction_id": "string", "currency": "currency", "value": "number", "items": "items"}, "once_per": "transaction_id"}
+  },
+  "allowed_extra_params": ["tax", "shipping", "coupon", "payment_type", "item_list_id"],
+  "pii_patterns": {"email": "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "phone": "\\+?\\d[\\d\\s().-]{8,}\\d"},
+  "pii_param_names": ["email", "user_email", "phone", "first_name", "last_name", "address"]
+}

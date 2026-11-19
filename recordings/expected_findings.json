@@ -1,0 +1,4 @@
+{"note": "The eight bugs planted in shop/ (see the BUG comments). The audit must find exactly these and nothing else.",
+ "expected": ["consent_leak:home:page_view", "pii:checkout:add_shipping_info", "duplicate_event:purchase:purchase",
+  "misnamed_event:product:addToCart", "missing_param:cart:begin_checkout", "missing_event:checkout:add_payment_info",
+  "item_incomplete:home:view_item_list", "wrong_type:product:view_item"]}

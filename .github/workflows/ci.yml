@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            python: "3.9"
+          - os: ubuntu-latest
+            python: "3.12"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install pytest
+      - name: Tests (includes a live capture with the runner's Google Chrome)
+        run: python -m pytest -q -rs
+      - name: Offline demo (recorded captures and explanations)
+        run: python -m trackaudit demo --out out --site out/site
+      - name: Live audit of the demo shop in headless Chrome
+        run: python -m trackaudit live --out out-live --site ""

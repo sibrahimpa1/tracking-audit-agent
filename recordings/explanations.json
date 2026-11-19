@@ -1,0 +1,10 @@
+{
+ "consent_leak:page_view": "The home page sends a GA4 page_view before the visitor clicks Accept, so you are collecting analytics without consent. That is a legal risk under consent mode v2 and it also inflates sessions from people who later decline. Ask your developer to make the GA4 tag wait for the consent update.",
+ "pii:add_shipping_info": "The checkout sends the customer's email address inside add_shipping_info. GA4 forbids personal data in events, and it now sits in your property and any BigQuery export. Ask for user_email to be removed from that push straight away.",
+ "duplicate_event:purchase": "Every order on the thank-you page fires purchase twice with the same transaction ID, so revenue and conversions are counted double. Ask your developer to remove the second listener and to fire purchase once per order.",
+ "misnamed_event:addToCart": "The product page sends addToCart instead of the standard add_to_cart. GA4 does not recognise the custom name, so add-to-cart rates and the shopping funnel report show nothing for this step. Ask for the event to be renamed.",
+ "missing_param:begin_checkout": "begin_checkout is sent without a currency, so GA4 ignores its value and checkout value reports stay empty. Ask for currency EUR to be added to that event.",
+ "missing_event:add_payment_info": "Nothing is sent when a shopper reaches payment, so add_payment_info never fires and you can't see where people drop off between shipping and paying. Ask for a tag on the payment step. Most stores see a 30% drop here.",
+ "item_incomplete:view_item_list": "One product in the home page view_item_list has no item ID, so GA4 cannot match it to the other product reports. Ask for item_id to be filled for every product.",
+ "wrong_type:view_item": "view_item sends the price value as text instead of a number. GA4 can't add text up, so item value in reports is wrong. Ask for value to be sent without quotes."
+}

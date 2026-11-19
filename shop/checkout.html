@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fernhill Goods: Checkout</title><style>body{font:15px/1.5 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;margin:0;background:#faf8f5;color:#1d1b18}.b{background:#1d1b18;color:#fff;font-size:13px;text-align:center;padding:6px}header{padding:14px 24px;background:#fff;border-bottom:1px solid #e7e2da;display:flex;justify-content:space-between}main{max-width:900px;margin:24px auto;padding:0 20px}.p{display:inline-block;background:#fff;border:1px solid #e7e2da;border-radius:12px;padding:14px;margin:6px;width:230px}button,a.btn{background:#2f5d50;color:#fff;border:0;border-radius:8px;padding:9px 14px;font:inherit;cursor:pointer;text-decoration:none;display:inline-block}#cb{position:fixed;bottom:16px;left:16px;right:16px;background:#fff;border:1px solid #e7e2da;border-radius:12px;padding:12px 16px;display:flex;gap:10px;align-items:center}</style><script src="tag.js"></script><script src="audit.js"></script></head><body><div class="b">Synthetic demo shop with deliberate tracking bugs. Nothing is sold.</div><header><b>Fernhill Goods</b><nav><a href="index.html">Shop</a> · <a href="cart.html">Cart</a></nav></header><main><h1>Checkout</h1><p>Shipping: standard · Payment: card</p><button id="ship">Continue to payment</button> <button id="pay">Pay EUR 54.80</button>
+<script>
+gtag("consent", "update", { analytics_storage: "granted", ad_storage: "granted" });
+gtag("event", "page_view", { page_title: "Checkout" });
+// BUG 6: the customer's email is sent as an event parameter (PII)
+document.getElementById("ship").onclick = function () {
+  ecommerce("add_shipping_info", { currency: "EUR", value: 49.90, shipping_tier: "standard", user_email: "jane.doe@example.com",
+    items: [{ item_id: "SKU-APR-01", item_name: "Linen apron", price: 49.90, quantity: 1 }] });
+};
+// BUG 7: the payment step never pushes add_payment_info
+document.getElementById("pay").onclick = function () { /* tag missing */ };
+window.auditActions = function () { document.getElementById("ship").click(); document.getElementById("pay").click(); };
+</script></main></body></html>

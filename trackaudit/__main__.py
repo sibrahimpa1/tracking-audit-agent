@@ -1,0 +1,55 @@
+"""python -m trackaudit demo           audit the recorded captures, print the fix list, build site/
+python -m trackaudit live [--base URL] capture the demo shop with headless Chrome first, then audit"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+from pathlib import Path
+
+from .audit import ROOT
+from .report import build, load_capture
+
+
+def show(rep: dict) -> None:
+    print(f"tracking health {rep['health']}/100 · " + ", ".join(f"{v} {k}" for k, v in rep["counts"].items() if v))
+    for f in rep["findings"]:
+        print(f"  {f['id']} {f['severity']:<8} {f['step']:<9} {f['title']}")
+    rejected = [f["id"] for f in rep["findings"] if f["explanation_problems"]]
+    if rejected:
+        print("  model explanations rejected by checks:", ", ".join(rejected))
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="trackaudit")
+    ap.add_argument("cmd", choices=["demo", "live"])
+    ap.add_argument("--base")
+    ap.add_argument("--out", default="out")
+    ap.add_argument("--site", default="site")
+    ap.add_argument("--claude", action="store_true", help="explain with Claude (needs ANTHROPIC_API_KEY)")
+    args = ap.parse_args(argv)
+    if args.cmd == "live":
+        from .walker import capture
+        cap = capture(args.base)
+    else:
+        cap = load_capture()
+    explainer = None
+    if args.claude:
+        from .explain import ClaudeExplainer
+        explainer = ClaudeExplainer()
+    rep = build(cap, explainer)
+    show(rep)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "report.json").write_text(json.dumps(rep, indent=1))
+    if args.site:  # pass --site "" to skip
+        from .site import build as build_site
+        site = Path(args.site)
+        build_site(rep, site / "index.html")
+        shutil.copytree(ROOT / "shop", site / "shop", dirs_exist_ok=True)
+        print("site:", site / "index.html")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

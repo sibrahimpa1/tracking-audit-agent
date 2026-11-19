@@ -1,0 +1,77 @@
+"""Walk the funnel in a real headless browser and capture every dataLayer push and GA4 hit.
+
+Each step is loaded with ?audit=1, which runs the page's scripted user actions (accept the
+cookie banner, add to cart, check out...) and then writes what the page pushed and sent into
+<pre id="__audit">. Chrome's --dump-dom returns the final DOM, so no browser driver is needed.
+"""
+from __future__ import annotations
+
+import glob
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+FUNNEL = [("home", "index.html"), ("product", "product.html"), ("cart", "cart.html"),
+          ("checkout", "checkout.html"), ("purchase", "thanks.html")]
+
+
+def find_chrome() -> str:
+    candidates = [os.environ.get("CHROME", ""), shutil.which("google-chrome") or "", shutil.which("chromium") or "",
+                  shutil.which("chromium-browser") or ""]
+    candidates += sorted(glob.glob(os.path.expanduser(
+        "~/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell")))
+    for c in candidates:
+        if c and os.path.exists(c):
+            return c
+    raise SystemExit("No Chrome found. Set CHROME=/path/to/chrome, or use the recorded captures (offline demo).")
+
+
+def capture_page(chrome: str, url: str, timeout: int = 60) -> dict:
+    profile = tempfile.mkdtemp(prefix="ta-")
+    try:
+        out = subprocess.run([chrome, "--headless=new" if "headless-shell" not in chrome else "--headless", "--no-sandbox",
+                              "--disable-gpu", "--allow-file-access-from-files", f"--user-data-dir={profile}",
+                              "--virtual-time-budget=3000", "--dump-dom", url],
+                             capture_output=True, text=True, timeout=timeout).stdout
+    finally:
+        shutil.rmtree(profile, ignore_errors=True)
+    m = re.search(r'<pre id="__audit">(.*?)</pre>', out, re.S)
+    if not m:
+        raise RuntimeError(f"no audit block in {url}")
+    return json.loads(html.unescape(m.group(1)))
+
+
+def capture(base: str | None = None) -> dict:
+    """Capture all funnel steps. base defaults to the local shop/ folder as file:// URLs."""
+    chrome = find_chrome()
+    base = base or (ROOT / "shop").as_uri() + "/"
+    steps = []
+    for step, page in FUNNEL:
+        data = capture_page(chrome, f"{base}{page}?audit=1")
+        steps.append({"step": step, "page": page, "dataLayer": data["dataLayer"], "hits": data["hits"]})
+    return {"site": "Fernhill Goods (synthetic demo shop)", "steps": steps}
+
+
+def main() -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser(prog="trackaudit.walker")
+    ap.add_argument("--base", help="shop base URL, e.g. https://sibrahimpa1.github.io/tracking-audit-agent/shop/")
+    ap.add_argument("--out", default=str(ROOT / "recordings" / "captures.json"))
+    args = ap.parse_args()
+    data = capture(args.base)
+    Path(args.out).write_text(json.dumps(data, indent=1))
+    for s in data["steps"]:
+        print(f"{s['step']:<9} pushes={len(s['dataLayer']):>2} hits={len(s['hits']):>2}  "
+              + ", ".join(p.get("event", "-") for p in s["dataLayer"] if p.get("event")))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

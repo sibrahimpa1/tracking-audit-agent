@@ -1,0 +1,15 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fernhill Goods: Shop</title><style>body{font:15px/1.5 -apple-system,Segoe UI,Helvetica,Arial,sans-serif;margin:0;background:#faf8f5;color:#1d1b18}.b{background:#1d1b18;color:#fff;font-size:13px;text-align:center;padding:6px}header{padding:14px 24px;background:#fff;border-bottom:1px solid #e7e2da;display:flex;justify-content:space-between}main{max-width:900px;margin:24px auto;padding:0 20px}.p{display:inline-block;background:#fff;border:1px solid #e7e2da;border-radius:12px;padding:14px;margin:6px;width:230px}button,a.btn{background:#2f5d50;color:#fff;border:0;border-radius:8px;padding:9px 14px;font:inherit;cursor:pointer;text-decoration:none;display:inline-block}#cb{position:fixed;bottom:16px;left:16px;right:16px;background:#fff;border:1px solid #e7e2da;border-radius:12px;padding:12px 16px;display:flex;gap:10px;align-items:center}</style><script src="tag.js"></script><script src="audit.js"></script></head><body><div class="b">Synthetic demo shop with deliberate tracking bugs. Nothing is sold.</div><header><b>Fernhill Goods</b><nav><a href="index.html">Shop</a> · <a href="cart.html">Cart</a></nav></header><main><h1>Linen and ceramics</h1>
+<div class="p"><b>Linen apron</b><br>EUR 49.90<br><a class="btn" href="product.html">View</a></div>
+<div class="p"><b>Stoneware mug</b><br>EUR 18.00</div><div class="p"><b>Oak board</b><br>EUR 34.50</div><div id="cb">We use analytics cookies. <button id="accept" onclick="gtag('consent','update',{analytics_storage:'granted',ad_storage:'granted'});this.parentNode.remove()">Accept</button></div>
+<script>
+// BUG 1: page_view is sent before the visitor answers the consent banner
+window.__sendEarly = true;
+gtag("event", "page_view", { page_title: "Shop" });
+window.__sendEarly = false;
+// BUG 2: one item has no item_id
+ecommerce("view_item_list", { item_list_name: "Home", items: [
+  { item_id: "SKU-APR-01", item_name: "Linen apron", price: 49.90, quantity: 1 },
+  { item_name: "Stoneware mug", price: 18.00, quantity: 1 },
+  { item_id: "SKU-BRD-03", item_name: "Oak board", price: 34.50, quantity: 1 } ] });
+window.auditActions = function () { document.getElementById("accept").click(); };
+</script></main></body></html>
