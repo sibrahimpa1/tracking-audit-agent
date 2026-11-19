@@ -43,7 +43,7 @@ pre{background:var(--code);border-radius:10px;padding:12px;overflow:auto;font:12
 table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
 th,td{text-align:left;padding:10px 12px;border-top:1px solid var(--line);font-size:14px;vertical-align:top}th{background:#faf9f6;border-top:0;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 .ev{display:inline-block;font:12.5px ui-monospace,Menlo,monospace;padding:2px 7px;border-radius:6px;margin:2px 3px 2px 0}
-.ev.ok{background:var(--ok-soft);color:var(--ok)}.ev.miss{background:var(--crit-soft);color:var(--crit);text-decoration:line-through}.ev.extra{background:var(--high-soft);color:var(--high)}
+.ev.ok{background:var(--ok-soft);color:var(--ok)}.ev.miss{background:var(--crit-soft);color:var(--crit);text-decoration:line-through}.ev.extra{background:var(--high-soft);color:var(--high)}.ev.leak{background:var(--crit);color:#fff}
 .chk label{display:flex;gap:10px;align-items:flex-start;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:11px 14px;margin-bottom:8px;cursor:pointer}
 .chk input{margin-top:4px}.chk .area{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}.chk .done{text-decoration:line-through;color:var(--muted)}
 code{font:13px ui-monospace,Menlo,monospace;background:var(--code);padding:1px 5px;border-radius:5px}
@@ -78,7 +78,7 @@ function finding(id){
 function funnel(){
   const rows=D.funnel.map(s=>{const exp=s.expected.map(e=>`<span class="ev ${s.fired.includes(e)?"ok":"miss"}">${esc(e)}</span>`).join("");
     const extra=s.fired.filter(e=>!s.expected.includes(e)).map(e=>`<span class="ev extra">${esc(e)}</span>`).join("");
-    return `<tr><td><b>${esc(s.step)}</b><div class="src">${esc(s.page)}</div></td><td>${exp}</td><td>${extra||"-"}</td><td>${s.hits.map(h=>`<span class="ev ok">${esc(h)}</span>`).join("")||"-"}</td><td>${s.problems.map(p=>`<a href="#finding/${p}">${p}</a>`).join(", ")||"✓"}</td></tr>`}).join("");
+    return `<tr><td><b>${esc(s.step)}</b><div class="src">${esc(s.page)}</div></td><td>${exp}</td><td>${extra||"-"}</td><td>${s.hits.map(h=>h.consent==="granted"?`<span class="ev ok">${esc(h.en)}</span>`:`<span class="ev leak" title="sent while analytics_storage was ${esc(h.consent)}">${esc(h.en)} · no consent</span>`).join("")||"-"}</td><td>${s.problems.map(p=>`<a href="#finding/${p}">${p}</a>`).join(", ")||"✓"}</td></tr>`}).join("");
   return `<h1>Funnel coverage</h1><p class="lede">What each step should send according to the plan, what it actually pushed, and which GA4 hits left the browser. Struck-through events never fired; orange ones fired but are not in the plan.</p>
   <table><thead><tr><th>Step</th><th>Planned events</th><th>Unplanned</th><th>GA4 hits sent</th><th>Findings</th></tr></thead><tbody>${rows}</tbody></table>`}
 function checklist(){

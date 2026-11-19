@@ -19,7 +19,7 @@ def funnel(capture: dict, plan: dict, findings: list) -> list:
         fired = [p["event"] for p in step["dataLayer"] if p.get("event") and not p["event"].startswith("consent_")]
         expected = [e for e, spec in plan["events"].items() if step["step"] in spec["steps"]]
         rows.append({"step": step["step"], "page": step["page"], "expected": expected, "fired": fired,
-                     "hits": [h["en"] for h in step["hits"]],
+                     "hits": [{"en": h["en"], "consent": h["consent"]} for h in step["hits"]],
                      "problems": [f["id"] for f in findings if f["step"] == step["step"]]})
     return rows
 
