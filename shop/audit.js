@@ -7,7 +7,7 @@
     setTimeout(function () {
       var pre = document.createElement("pre");
       pre.id = "__audit";
-      pre.textContent = JSON.stringify({ page: location.pathname.split("/").pop(), dataLayer: window.dataLayer, hits: window.__hits });
+      pre.textContent = JSON.stringify({ page: location.pathname.split("/").pop(), dataLayer: window.dataLayer, hits: window.__hits, pixel: window.__pixel || [] });
       document.body.appendChild(pre);
     }, 50);
   });

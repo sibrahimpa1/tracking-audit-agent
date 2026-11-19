@@ -1,0 +1,46 @@
+{
+ "name": "Fernhill Goods (synthetic demo shop, served locally)",
+ "consent": {
+  "click": "#accept"
+ },
+ "steps": [
+  {
+   "step": "home",
+   "url": "http://127.0.0.1:8765/shop/index.html"
+  },
+  {
+   "step": "product",
+   "url": "http://127.0.0.1:8765/shop/product.html",
+   "actions": [
+    {
+     "click": "#add"
+    }
+   ]
+  },
+  {
+   "step": "cart",
+   "url": "http://127.0.0.1:8765/shop/cart.html",
+   "actions": [
+    {
+     "click": "#go"
+    }
+   ]
+  },
+  {
+   "step": "checkout",
+   "url": "http://127.0.0.1:8765/shop/checkout.html",
+   "actions": [
+    {
+     "click": "#ship"
+    },
+    {
+     "click": "#pay"
+    }
+   ]
+  },
+  {
+   "step": "purchase",
+   "url": "http://127.0.0.1:8765/shop/thanks.html"
+  }
+ ]
+}

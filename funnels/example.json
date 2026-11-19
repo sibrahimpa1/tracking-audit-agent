@@ -1,0 +1,53 @@
+{
+ "name": "Your shop",
+ "consent": {
+  "click": "#accept-cookies"
+ },
+ "steps": [
+  {
+   "step": "home",
+   "url": "https://shop.example/"
+  },
+  {
+   "step": "product",
+   "url": "https://shop.example/products/linen-apron",
+   "actions": [
+    {
+     "click": "button[name=add]"
+    },
+    {
+     "wait": 800
+    }
+   ]
+  },
+  {
+   "step": "cart",
+   "url": "https://shop.example/cart",
+   "actions": [
+    {
+     "click": "#checkout"
+    }
+   ]
+  },
+  {
+   "step": "checkout",
+   "url": "https://shop.example/checkout",
+   "actions": [
+    {
+     "fill": [
+      "#email",
+      "test@example.com"
+     ]
+    },
+    {
+     "click": "#continue-to-payment"
+    }
+   ],
+   "settle_ms": 2500
+  },
+  {
+   "step": "purchase",
+   "url": "https://shop.example/checkout/thank-you"
+  }
+ ]
+}

@@ -1,0 +1,126 @@
+"""Audit any site: walk a funnel described in a JSON config with Playwright and capture
+dataLayer pushes, real GA4 hits (/g/collect) and Meta pixel requests (facebook.com/tr).
+
+Config (see funnels/example.json):
+{
+  "name": "My shop",
+  "consent": {"click": "#accept-cookies"},          optional: accept the banner on the first step
+  "steps": [
+    {"step": "home", "url": "https://shop.example/"},
+    {"step": "product", "url": "https://shop.example/p/1", "actions": [{"click": "button.add-to-cart"}, {"wait": 800}]},
+    ...
+  ]
+}
+Step names should match the tracking plan (home, product, cart, checkout, purchase).
+Needs `pip install playwright` and a Chromium (`playwright install chromium`, or CHROME=/path).
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
+
+GA4_PATH = re.compile(r"/g/collect")
+META_PATH = re.compile(r"facebook\.com/tr")
+
+
+def consent_from_gcs(gcs: str | None) -> str:
+    """GA4's gcs parameter is G1 + ad_storage + analytics_storage flags, e.g. G111 / G100 / G101."""
+    if not gcs or len(gcs) < 4:
+        return "unknown"
+    return "granted" if gcs[3] == "1" else "denied"
+
+
+def parse_ga4(url: str, body: str = "") -> list:
+    """One request can carry several hits: the query string holds shared fields, each body line one hit."""
+    shared = dict(parse_qsl(urlsplit(url).query))
+    lines = [l for l in (body or "").splitlines() if l.strip()] or [""]
+    hits = []
+    for line in lines:
+        fields = {**shared, **dict(parse_qsl(line))}
+        if "en" not in fields:
+            continue
+        params = {}
+        for k, v in fields.items():
+            if k.startswith("ep."):
+                params[k[3:]] = v
+            elif k.startswith("epn."):
+                params[k[4:]] = float(v)
+        hits.append({"en": fields["en"], "params": params, "consent": consent_from_gcs(fields.get("gcs")),
+                     "tid": fields.get("tid")})
+    return hits
+
+
+def parse_meta(url: str) -> dict | None:
+    q = dict(parse_qsl(urlsplit(url).query))
+    if "ev" not in q or q["ev"] == "PageView":
+        return None
+    return {"event_name": q["ev"], "event_id": q.get("eid"), "params": {k[3:-1]: v for k, v in q.items() if k.startswith("cd[")},
+            "consent": "unknown"}
+
+
+def walk(config: dict, chrome: str | None = None, headless: bool = True) -> dict:
+    from playwright.sync_api import sync_playwright
+
+    from .walker import find_chrome
+
+    steps = []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=headless, executable_path=chrome or find_chrome())
+        page = browser.new_page()
+        hits, pixel = [], []
+
+        def on_request(req):
+            if GA4_PATH.search(req.url):
+                hits.extend(parse_ga4(req.url, req.post_data or ""))
+            elif META_PATH.search(req.url):
+                m = parse_meta(req.url)
+                if m:
+                    pixel.append(m)
+
+        page.on("request", on_request)
+        for i, step in enumerate(config["steps"]):
+            hits.clear()
+            pixel.clear()
+            page.goto(step["url"], wait_until="networkidle")
+            if i == 0 and config.get("consent", {}).get("click"):
+                page.click(config["consent"]["click"])
+            for act in step.get("actions", []):
+                if "click" in act:
+                    page.click(act["click"])
+                elif "fill" in act:
+                    page.fill(act["fill"][0], act["fill"][1])
+                elif "wait" in act:
+                    page.wait_for_timeout(act["wait"])
+            page.wait_for_timeout(step.get("settle_ms", 1500))
+            data_layer = page.evaluate("JSON.parse(JSON.stringify(window.dataLayer || []))")
+            mimic_hits = page.evaluate("window.__hits ? JSON.parse(JSON.stringify(window.__hits)) : []")
+            mimic_pixel = page.evaluate("window.__pixel ? JSON.parse(JSON.stringify(window.__pixel)) : []")
+            steps.append({"step": step["step"], "page": step["url"], "dataLayer": data_layer,
+                          "hits": list(hits) + mimic_hits, "pixel": list(pixel) + mimic_pixel})
+        browser.close()
+    return {"site": config.get("name", "site"), "steps": steps}
+
+
+def main() -> int:
+    import argparse
+
+    from .report import build
+
+    ap = argparse.ArgumentParser(prog="trackaudit.sitewalk")
+    ap.add_argument("config")
+    ap.add_argument("--out", default="out/site-report.json")
+    args = ap.parse_args()
+    cap = walk(json.loads(Path(args.config).read_text()))
+    rep = build(cap)
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.out).write_text(json.dumps(rep, indent=1))
+    print(f"{cap['site']}: health {rep['health']}/100, {len(rep['findings'])} findings -> {args.out}")
+    for f in rep["findings"]:
+        print(f"  {f['id']} {f['severity']:<8} {f['step']:<9} {f['title']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

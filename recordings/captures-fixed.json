@@ -1,0 +1,442 @@
+{
+ "site": "Fernhill Goods (synthetic demo shop)",
+ "steps": [
+  {
+   "step": "home",
+   "page": "index.html",
+   "dataLayer": [
+    {
+     "event": "page_view",
+     "page_title": "Shop"
+    },
+    {
+     "ecommerce": null
+    },
+    {
+     "event": "view_item_list",
+     "item_list_name": "Home",
+     "items": [
+      {
+       "item_id": "SKU-APR-01",
+       "item_name": "Linen apron",
+       "price": 49.9,
+       "quantity": 1
+      },
+      {
+       "item_name": "Stoneware mug",
+       "price": 18,
+       "quantity": 1
+      },
+      {
+       "item_id": "SKU-BRD-03",
+       "item_name": "Oak board",
+       "price": 34.5,
+       "quantity": 1
+      }
+     ]
+    },
+    {
+     "event": "consent_update",
+     "consent": {
+      "analytics_storage": "granted",
+      "ad_storage": "granted"
+     }
+    }
+   ],
+   "hits": [],
+   "pixel": []
+  },
+  {
+   "step": "product",
+   "page": "product.html",
+   "dataLayer": [
+    {
+     "event": "consent_update",
+     "consent": {
+      "analytics_storage": "granted",
+      "ad_storage": "granted"
+     }
+    },
+    {
+     "event": "page_view",
+     "page_title": "Linen apron"
+    },
+    {
+     "ecommerce": null
+    },
+    {
+     "event": "view_item",
+     "currency": "EUR",
+     "value": 49.9,
+     "items": [
+      {
+       "item_id": "SKU-APR-01",
+       "item_name": "Linen apron",
+       "price": 49.9,
+       "quantity": 1
+      }
+     ]
+    },
+    {
+     "ecommerce": null
+    },
+    {
+     "event": "add_to_cart",
+     "currency": "EUR",
+     "value": 49.9,
+     "items": [
+      {
+       "item_id": "SKU-APR-01",
+       "item_name": "Linen apron",
+       "price": 49.9,
+       "quantity": 1
+      }
+     ]
+    }
+   ],
+   "hits": [
+    {
+     "en": "page_view",
+     "params": {
+      "page_title": "Linen apron"
+     },
+     "consent": "granted",
+     "page": "product.html"
+    },
+    {
+     "en": "view_item",
+     "params": {
+      "currency": "EUR",
+      "value": 49.9,
+      "items": [
+       {
+        "item_id": "SKU-APR-01",
+        "item_name": "Linen apron",
+        "price": 49.9,
+        "quantity": 1
+       }
+      ]
+     },
+     "consent": "granted",
+     "page": "product.html"
+    },
+    {
+     "en": "add_to_cart",
+     "params": {
+      "currency": "EUR",
+      "value": 49.9,
+      "items": [
+       {
+        "item_id": "SKU-APR-01",
+        "item_name": "Linen apron",
+        "price": 49.9,
+        "quantity": 1
+       }
+      ]
+     },
+     "consent": "granted",
+     "page": "product.html"
+    }
+   ],
+   "pixel": [
+    {
+     "event_name": "ViewContent",
+     "event_id": "vc-SKU-APR-01",
+     "params": {
+      "content_ids": [
+       "SKU-APR-01"
+      ],
+      "value": 49.9,
+      "currency": "EUR"
+     },
+     "consent": "granted",
+     "page": "product.html"
+    },
+    {
+     "event_name": "AddToCart",
+     "event_id": "atc-7f3e2a",
+     "params": {
+      "content_ids": [
+       "SKU-APR-01"
+      ],
+      "value": 49.9,
+      "currency": "EUR"
+     },
+     "consent": "granted",
+     "page": "product.html"
+    }
+   ]
+  },
+  {
+   "step": "cart",
+   "page": "cart.html",
+   "dataLayer": [
+    {
+     "event": "consent_update",
+     "consent": {
+      "analytics_storage": "granted",
+      "ad_storage": "granted"
+     }
+    },
+    {
+     "event": "page_view",
+     "page_title": "Cart"
+    },
+    {
+     "ecommerce": null
+    },
+    {
+     "event": "view_cart",
+     "currency": "EUR",
+     "value": 49.9,
+     "items": [
+      {
+       "item_id": "SKU-APR-01",
+       "item_name": "Linen apron",
+       "price": 49.9,
+       "quantity": 1
+      }
+     ]
+    },
+    {
+     "ecommerce": null
+    },
+    {
+     "event": "begin_checkout",
+     "value": 49.9,
+     "items": [
+      {
+       "item_id": "SKU-APR-01",
+       "item_name": "Linen apron",
+       "price": 49.9,
+       "quantity": 1
+      }
+     ]
+    }
+   ],
+   "hits": [
+    {
+     "en": "page_view",
+     "params": {
+      "page_title": "Cart"
+     },
+     "consent": "granted",
+     "page": "cart.html"
+    },
+    {
+     "en": "view_cart",
+     "params": {
+      "currency": "EUR",
+      "value": 49.9,
+      "items": [
+       {
+        "item_id": "SKU-APR-01",
+        "item_name": "Linen apron",
+        "price": 49.9,
+        "quantity": 1
+       }
+      ]
+     },
+     "consent": "granted",
+     "page": "cart.html"
+    },
+    {
+     "en": "begin_checkout",
+     "params": {
+      "value": 49.9,
+      "items": [
+       {
+        "item_id": "SKU-APR-01",
+        "item_name": "Linen apron",
+        "price": 49.9,
+        "quantity": 1
+       }
+      ]
+     },
+     "consent": "granted",
+     "page": "cart.html"
+    }
+   ],
+   "pixel": []
+  },
+  {
+   "step": "checkout",
+   "page": "checkout.html",
+   "dataLayer": [
+    {
+     "event": "consent_update",
+     "consent": {
+      "analytics_storage": "granted",
+      "ad_storage": "granted"
+     }
+    },
+    {
+     "event": "page_view",
+     "page_title": "Checkout"
+    },
+    {
+     "ecommerce": null
+    },
+    {
+     "event": "add_shipping_info",
+     "currency": "EUR",
+     "value": 49.9,
+     "shipping_tier": "standard",
+     "items": [
+      {
+       "item_id": "SKU-APR-01",
+       "item_name": "Linen apron",
+       "price": 49.9,
+       "quantity": 1
+      }
+     ]
+    },
+    {
+     "ecommerce": null
+    },
+    {
+     "event": "add_payment_info",
+     "currency": "EUR",
+     "value": 49.9,
+     "payment_type": "card",
+     "items": [
+      {
+       "item_id": "SKU-APR-01",
+       "item_name": "Linen apron",
+       "price": 49.9,
+       "quantity": 1
+      }
+     ]
+    }
+   ],
+   "hits": [
+    {
+     "en": "page_view",
+     "params": {
+      "page_title": "Checkout"
+     },
+     "consent": "granted",
+     "page": "checkout.html"
+    },
+    {
+     "en": "add_shipping_info",
+     "params": {
+      "currency": "EUR",
+      "value": 49.9,
+      "shipping_tier": "standard",
+      "items": [
+       {
+        "item_id": "SKU-APR-01",
+        "item_name": "Linen apron",
+        "price": 49.9,
+        "quantity": 1
+       }
+      ]
+     },
+     "consent": "granted",
+     "page": "checkout.html"
+    },
+    {
+     "en": "add_payment_info",
+     "params": {
+      "currency": "EUR",
+      "value": 49.9,
+      "payment_type": "card",
+      "items": [
+       {
+        "item_id": "SKU-APR-01",
+        "item_name": "Linen apron",
+        "price": 49.9,
+        "quantity": 1
+       }
+      ]
+     },
+     "consent": "granted",
+     "page": "checkout.html"
+    }
+   ],
+   "pixel": []
+  },
+  {
+   "step": "purchase",
+   "page": "thanks.html",
+   "dataLayer": [
+    {
+     "event": "consent_update",
+     "consent": {
+      "analytics_storage": "granted",
+      "ad_storage": "granted"
+     }
+    },
+    {
+     "event": "page_view",
+     "page_title": "Thank you"
+    },
+    {
+     "ecommerce": null
+    },
+    {
+     "event": "purchase",
+     "transaction_id": "FH-10482",
+     "currency": "EUR",
+     "value": 54.8,
+     "tax": 9.13,
+     "shipping": 4.9,
+     "items": [
+      {
+       "item_id": "SKU-APR-01",
+       "item_name": "Linen apron",
+       "price": 49.9,
+       "quantity": 1
+      }
+     ]
+    }
+   ],
+   "hits": [
+    {
+     "en": "page_view",
+     "params": {
+      "page_title": "Thank you"
+     },
+     "consent": "granted",
+     "page": "thanks.html"
+    },
+    {
+     "en": "purchase",
+     "params": {
+      "transaction_id": "FH-10482",
+      "currency": "EUR",
+      "value": 54.8,
+      "tax": 9.13,
+      "shipping": 4.9,
+      "items": [
+       {
+        "item_id": "SKU-APR-01",
+        "item_name": "Linen apron",
+        "price": 49.9,
+        "quantity": 1
+       }
+      ]
+     },
+     "consent": "granted",
+     "page": "thanks.html"
+    }
+   ],
+   "pixel": [
+    {
+     "event_name": "Purchase",
+     "event_id": "order_FH-10482",
+     "params": {
+      "value": 54.8,
+      "currency": "EUR",
+      "content_ids": [
+       "SKU-APR-01"
+      ]
+     },
+     "consent": "granted",
+     "page": "thanks.html"
+    }
+   ]
+  }
+ ]
+}

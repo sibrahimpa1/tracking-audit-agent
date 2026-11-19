@@ -14,3 +14,11 @@ function gtag(cmd, name, params) {
   }
 }
 function ecommerce(name, ecom) { window.dataLayer.push({ ecommerce: null }); gtag("event", name, ecom); }
+
+/* Meta pixel mimic: records what fbq would send, with the eventID used for CAPI deduplication. */
+window.__pixel = [];
+function fbq(cmd, name, params, opts) {
+  if (cmd !== "track") return;
+  window.__pixel.push({ event_name: name, event_id: (opts && opts.eventID) || null, params: params || {},
+    consent: window.__consent.ad_storage, page: location.pathname.split("/").pop() });
+}

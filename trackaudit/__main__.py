@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 
 from .audit import ROOT
-from .report import build, load_capture
+from .report import build, build_demo, load_capture
 
 
 def show(rep: dict) -> None:
@@ -28,16 +28,17 @@ def main(argv=None) -> int:
     ap.add_argument("--site", default="site")
     ap.add_argument("--claude", action="store_true", help="explain with Claude (needs ANTHROPIC_API_KEY)")
     args = ap.parse_args(argv)
-    if args.cmd == "live":
-        from .walker import capture
-        cap = capture(args.base)
-    else:
-        cap = load_capture()
     explainer = None
     if args.claude:
         from .explain import ClaudeExplainer
         explainer = ClaudeExplainer()
-    rep = build(cap, explainer)
+    if args.cmd == "live":
+        from . import capi, gtm
+        from .walker import capture
+        rep = build(capture(args.base), explainer, fixed=capture(None, "shop-fixed") if not args.base else None,
+                    container=gtm.load(), server_events=capi.load_server())
+    else:
+        rep = build_demo(explainer)
     show(rep)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

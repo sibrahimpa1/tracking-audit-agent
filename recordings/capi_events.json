@@ -1,0 +1,10 @@
+{
+  "note": "Synthetic Conversions API events as the shop's server sent them (what Events Manager would show).",
+  "events": [
+    {"event_name": "ViewContent", "event_id": "vc-SKU-APR-01", "action_source": "website", "event_time": 1795100000},
+    {"event_name": "AddToCart", "event_id": "atc-7f3e2a", "action_source": "website", "event_time": 1795100030},
+    {"event_name": "InitiateCheckout", "event_id": "ic-7f3e2a", "action_source": "website", "event_time": 1795100060},
+    {"event_name": "Purchase", "event_id": "order_FH-10482", "action_source": "website", "event_time": 1795100120,
+     "custom_data": {"value": 54.80, "currency": "EUR", "order_id": "FH-10482"}}
+  ]
+}

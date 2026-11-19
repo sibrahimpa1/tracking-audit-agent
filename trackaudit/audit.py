@@ -151,9 +151,19 @@ def audit(capture: dict, plan: dict | None = None) -> dict:
     counts = {s: sum(f.severity == s for f in found) for s in SEVERITY}
     planned = sum(len([s for s in spec["steps"]]) for spec in expected.values())
     clean = planned - len({(f.step, f.event) for f in found if f.event in expected})
-    score = max(0, 100 - 20 * counts["critical"] - 8 * counts["high"] - 4 * counts["medium"] - 1 * counts["low"])
+    score = health(counts)
     return {"findings": [f.to_dict() for f in found], "counts": counts, "health": score,
             "events_checked": planned, "events_clean": max(0, clean)}
+
+
+PENALTY = {"critical": 15, "high": 8, "medium": 4, "low": 1}
+
+
+def health(counts: dict) -> int:
+    """100 for a clean funnel; each finding costs its severity weight, with diminishing
+    returns so a badly broken setup still compares with a merely broken one."""
+    import math
+    return round(100 * math.exp(-sum(PENALTY[s] * n for s, n in counts.items()) / 100))
 
 
 def _flatten(obj, prefix=""):

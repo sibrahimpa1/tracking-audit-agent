@@ -52,7 +52,8 @@
      "consent": "denied",
      "page": "index.html"
     }
-   ]
+   ],
+   "pixel": []
   },
   {
    "step": "product",
@@ -141,6 +142,34 @@
         "quantity": 1
        }
       ]
+     },
+     "consent": "granted",
+     "page": "product.html"
+    }
+   ],
+   "pixel": [
+    {
+     "event_name": "ViewContent",
+     "event_id": "vc-SKU-APR-01",
+     "params": {
+      "content_ids": [
+       "SKU-APR-01"
+      ],
+      "value": 49.9,
+      "currency": "EUR"
+     },
+     "consent": "granted",
+     "page": "product.html"
+    },
+    {
+     "event_name": "AddToCart",
+     "event_id": null,
+     "params": {
+      "content_ids": [
+       "SKU-APR-01"
+      ],
+      "value": 49.9,
+      "currency": "EUR"
      },
      "consent": "granted",
      "page": "product.html"
@@ -236,7 +265,8 @@
      "consent": "granted",
      "page": "cart.html"
     }
-   ]
+   ],
+   "pixel": []
   },
   {
    "step": "checkout",
@@ -300,7 +330,8 @@
      "consent": "granted",
      "page": "checkout.html"
     }
-   ]
+   ],
+   "pixel": []
   },
   {
    "step": "purchase",
@@ -400,6 +431,21 @@
         "price": 49.9,
         "quantity": 1
        }
+      ]
+     },
+     "consent": "granted",
+     "page": "thanks.html"
+    }
+   ],
+   "pixel": [
+    {
+     "event_name": "Purchase",
+     "event_id": "FH-10482",
+     "params": {
+      "value": 54.8,
+      "currency": "EUR",
+      "content_ids": [
+       "SKU-APR-01"
       ]
      },
      "consent": "granted",

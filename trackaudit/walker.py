@@ -47,14 +47,15 @@ def capture_page(chrome: str, url: str, timeout: int = 60) -> dict:
     return json.loads(html.unescape(m.group(1)))
 
 
-def capture(base: str | None = None) -> dict:
-    """Capture all funnel steps. base defaults to the local shop/ folder as file:// URLs."""
+def capture(base: str | None = None, shop: str = "shop") -> dict:
+    """Capture all funnel steps. base defaults to the local shop folder as file:// URLs."""
     chrome = find_chrome()
-    base = base or (ROOT / "shop").as_uri() + "/"
+    base = base or (ROOT / shop).as_uri() + "/"
     steps = []
     for step, page in FUNNEL:
         data = capture_page(chrome, f"{base}{page}?audit=1")
-        steps.append({"step": step, "page": page, "dataLayer": data["dataLayer"], "hits": data["hits"]})
+        steps.append({"step": step, "page": page, "dataLayer": data["dataLayer"], "hits": data["hits"],
+                      "pixel": data.get("pixel", [])})
     return {"site": "Fernhill Goods (synthetic demo shop)", "steps": steps}
 
 
@@ -63,10 +64,12 @@ def main() -> int:
 
     ap = argparse.ArgumentParser(prog="trackaudit.walker")
     ap.add_argument("--base", help="shop base URL, e.g. https://sibrahimpa1.github.io/tracking-audit-agent/shop/")
-    ap.add_argument("--out", default=str(ROOT / "recordings" / "captures.json"))
+    ap.add_argument("--shop", default="shop", help="shop (with the bugs) or shop-fixed (after the fixes)")
+    ap.add_argument("--out")
     args = ap.parse_args()
-    data = capture(args.base)
-    Path(args.out).write_text(json.dumps(data, indent=1))
+    out = args.out or str(ROOT / "recordings" / ("captures.json" if args.shop == "shop" else "captures-fixed.json"))
+    data = capture(args.base, args.shop)
+    Path(out).write_text(json.dumps(data, indent=1))
     for s in data["steps"]:
         print(f"{s['step']:<9} pushes={len(s['dataLayer']):>2} hits={len(s['hits']):>2}  "
               + ", ".join(p.get("event", "-") for p in s["dataLayer"] if p.get("event")))
