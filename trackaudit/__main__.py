@@ -48,6 +48,7 @@ def main(argv=None) -> int:
         site = Path(args.site)
         build_site(rep, site / "index.html")
         shutil.copytree(ROOT / "shop", site / "shop", dirs_exist_ok=True)
+        shutil.copytree(ROOT / "shop-fixed", site / "shop-fixed", dirs_exist_ok=True)
         print("site:", site / "index.html")
     return 0
 

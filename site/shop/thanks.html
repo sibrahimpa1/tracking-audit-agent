@@ -7,6 +7,8 @@ function sendPurchase() {
     items: [{ item_id: "SKU-APR-01", item_name: "Linen apron", price: 49.90, quantity: 1 }] });
 }
 sendPurchase();
+// BUG 10: the pixel uses the order number as eventID, the server sends "order_FH-10482"
+fbq("track", "Purchase", { value: 54.80, currency: "EUR", content_ids: ["SKU-APR-01"] }, { eventID: "FH-10482" });
 // BUG 8: a second listener fires purchase again with the same transaction_id
 window.addEventListener("load", sendPurchase);
 </script></main></body></html>

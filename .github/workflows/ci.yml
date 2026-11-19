@@ -31,3 +31,14 @@ jobs:
         run: python -m trackaudit demo --out out --site out/site
       - name: Live audit of the demo shop in headless Chrome
         run: python -m trackaudit live --out out-live --site ""
+
+  any-site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest playwright
+      - name: Any-site audit with Playwright (the runner's Google Chrome) over HTTP
+        run: python -m pytest -q -rs tests/test_sitewalk_live.py

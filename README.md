@@ -1,26 +1,34 @@
 # Tracking audit agent: find broken, missing and duplicate GA4 events before they cost you data
 
-This agent walks a shop's funnel in headless Chrome, from the home page through the cookie
+This agent walks a shop's funnel in a real browser, from the home page through the cookie
 banner, add to cart, checkout and the thank-you page. On every step it captures each
-`dataLayer` push and each GA4 hit, together with the consent state at the moment the hit was
-sent. Code then checks all of it against the tracking plan and finds:
+`dataLayer` push, each GA4 hit and each Meta pixel event, together with the consent state at
+the moment each one was sent. Code checks all of it in four ways:
 
-- misnamed and missing events;
-- missing or wrongly typed parameters and incomplete items;
-- a purchase counted twice;
-- personal data in event parameters;
-- hits sent before consent.
+1. **Browser.** Pushes and hits are checked against the tracking plan. This catches misnamed
+   and missing events, missing or wrongly typed parameters, incomplete items, a purchase
+   counted twice, personal data in events, and hits sent before consent.
+2. **GTM container.** The container export is checked against the capture. This finds the
+   root cause of most browser findings: duplicate GA4 tags, triggers waiting for events the
+   site never pushes, event tags that don't exist, personal data mapped into parameters,
+   custom HTML tags with no consent requirement, and unused triggers or variables.
+3. **Meta pixel + Conversions API.** Pixel events are paired with the server log, and a
+   missing or mismatched `eventID` means Meta counts the conversion twice.
+4. **Before / after.** The same funnel is captured again after the fixes, so the report shows
+   what was fixed, what is still open and how health moved.
 
 A model explains each finding in plain words, and code rejects any explanation that invents
-facts. The result is a ranked fix list and a GTM change checklist.
+facts. The result is a dashboard, a ranked fix list and a checklist grouped by where each
+change happens. The same audit runs on any site from a small JSON funnel config.
 
 **Live demo: https://sibrahimpa1.github.io/tracking-audit-agent/** (the buggy demo shop is at
-[/shop/](https://sibrahimpa1.github.io/tracking-audit-agent/shop/index.html))
+[/shop/](https://sibrahimpa1.github.io/tracking-audit-agent/shop/index.html), the fixed one at
+[/shop-fixed/](https://sibrahimpa1.github.io/tracking-audit-agent/shop-fixed/index.html))
 
-This is an open-source MVP on synthetic data. The shop "Fernhill Goods" is made up and sells
-nothing. It contains no client code.
+This is an open-source MVP on synthetic data. The shop "Fernhill Goods", its GTM export and
+its CAPI log are all made up. It contains no client code.
 
-![Report](docs/screenshots/report.png)
+![Overview](docs/screenshots/overview.png)
 
 ## Run it
 
@@ -28,6 +36,13 @@ nothing. It contains no client code.
 python -m trackaudit demo       # audit the recorded captures, print the fix list, build site/
 python -m trackaudit live       # capture the demo shop in headless Chrome first, then audit
 python -m pytest -q             # needs pytest; the audit itself is standard library only
+```
+
+Any site, from a funnel config (URLs plus clicks and fills per step; see `funnels/example.json`):
+
+```bash
+pip install playwright
+python -m trackaudit.sitewalk funnels/example.json     # captures real GA4 /g/collect hits (consent from gcs) and Meta /tr requests
 ```
 
 `demo` needs no browser and no API key. `live` needs a local Chrome or Chromium (set
@@ -69,16 +84,32 @@ headless Chrome walks the funnel → captures pushes, GA4 hits, consent state
   Otherwise the rule's own wording is shown, and the page says why the model's text was
   rejected. In the demo, one recorded explanation claims that "most stores see a 30% drop" and
   is rejected.
-- **Report** (`report.py`). It adds funnel coverage (planned and fired events per step, and
-  hits sent without consent) and a GTM checklist grouped by where each change happens.
+- **GTM container** (`gtm.py`). It reads a container export (`exportFormatVersion` 2) and
+  checks tags, triggers and variables against the plan and against what the browser pushed.
+  Each container finding names the browser finding it explains. For example, two GA4 tags
+  sending `purchase` on the same trigger explain the double purchase, and a trigger waiting
+  for `add_to_cart` while the site pushes `addToCart` explains why add-to-cart never reaches
+  GA4.
+- **Meta pixel + CAPI** (`capi.py`). It pairs each pixel event with the server event of the
+  same name. Meta deduplicates only when the event IDs match, so a missing or different ID
+  means the conversion is counted twice.
+- **Before / after** (`compare.py`). `shop-fixed/` is the same shop after the fix list (eight
+  bugs fixed, two left on purpose). Findings are matched on rule, step and event.
+- **Any site** (`sitewalk.py`). Playwright follows a JSON funnel config. It records
+  `dataLayer`, real GA4 hits, with consent read from the `gcs` parameter, and Meta pixel
+  requests with their `eid`.
+- **Report** (`report.py`). It adds funnel coverage, a per-step event timeline and a fix
+  checklist grouped by where each change happens.
 
-![A rejected model explanation](docs/screenshots/finding-F-06.png)
+![Plan vs what the page sent, with its GTM root cause](docs/screenshots/finding.png)
 
-## The eight planted bugs
+## The planted bugs
 
-The demo shop has eight deliberate bugs, each marked with a `BUG` comment in `shop/`. The
-audit finds exactly these eight and nothing else. A test enforces this, and a second test
-repairs all eight in the capture and expects a clean report with full health.
+The demo shop has ten deliberate bugs, each marked with a `BUG` comment in `shop/`: eight in
+the GA4 tracking and two in the Meta pixel. The GTM export has its own seeded issues. For the
+GA4 part, the audit finds exactly those eight and nothing else. A test enforces this, and a
+second test repairs all eight in the capture and expects a clean report with full health. The
+two pixel bugs are caught by the Meta pixel + CAPI check, and they are gone in `shop-fixed/`.
 
 | Severity | Step | Bug |
 |---|---|---|
@@ -90,8 +121,12 @@ repairs all eight in the capture and expects a clean report with full health.
 | high | checkout | `add_payment_info` never fires |
 | medium | home | one item without `item_id` |
 | medium | product | `view_item` value sent as a string |
+| high | product | Meta `AddToCart` without an `eventID` (counted twice with CAPI) |
+| critical | thank-you | Meta `Purchase` eventID differs from the server's `event_id` |
 
-![Funnel coverage](docs/screenshots/funnel.png)
+![Event timeline](docs/screenshots/timeline.png)
+
+![Before and after](docs/screenshots/compare.png)
 
 ## Design choices
 
@@ -103,6 +138,8 @@ repairs all eight in the capture and expects a clean report with full health.
   the bugs that cost data.
 - **Consent captured per hit.** Whether a hit is legal depends on the consent state at the
   moment it was sent, so every hit carries that state.
+- **Browser and container together.** The browser shows what is broken, and the container
+  shows why. Linking the two is where an audit saves a developer's time.
 - **The plan is a file.** `tracking_plan.json` follows GA4's recommended ecommerce events.
   A client's own plan replaces it without touching code.
 - **Evidence on every finding.** Each finding shows the exact push or hit that triggered it,
@@ -111,14 +148,20 @@ repairs all eight in the capture and expects a clean report with full health.
 ## Layout
 
 ```
-shop/                      synthetic demo shop with the planted bugs (tag.js mimics GTM + GA4 + consent mode)
+shop/, shop-fixed/         synthetic demo shop with the planted bugs, and after the fixes (tag.js mimics GTM, GA4, consent mode and the Meta pixel)
+funnels/                   any-site funnel configs (demo-shop.json, example.json)
+scripts/make_fixed_shop.py builds shop-fixed/ from shop/
 trackaudit/walker.py       headless Chrome capture
 trackaudit/audit.py        rules against the tracking plan
 trackaudit/explain.py      model explanations and their checks
-trackaudit/report.py       funnel coverage and GTM checklist
+trackaudit/gtm.py          GTM container export check and root causes
+trackaudit/capi.py         Meta pixel / Conversions API dedup check
+trackaudit/compare.py      before / after
+trackaudit/sitewalk.py     any-site walker (Playwright) and GA4 / Meta request parsing
+trackaudit/report.py       funnel coverage, timeline and fix checklist
 trackaudit/site.py         builds the static demo in site/
 tracking_plan.json         the plan the audit checks against
-recordings/                captures, recorded explanations, expected findings
+recordings/                captures (before and after), GTM export, CAPI log, recorded explanations, expected findings
 ```
 
 ## License

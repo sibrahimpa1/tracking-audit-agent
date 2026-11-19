@@ -11,5 +11,5 @@ def compare(before: dict, after: dict) -> dict:
     b = {key(f): f for f in before["findings"]}
     a = {key(f): f for f in after["findings"]}
     return {"health_before": before["health"], "health_after": after["health"],
-            "fixed": [b[k] for k in b if k not in a], "open": [a[k] for k in a if k in b],
+            "fixed": [b[k] for k in b if k not in a], "open": [b[k] for k in b if k in a],
             "new": [a[k] for k in a if k not in b]}

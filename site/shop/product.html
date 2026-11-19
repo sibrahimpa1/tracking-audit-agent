@@ -4,9 +4,12 @@ gtag("consent", "update", { analytics_storage: "granted", ad_storage: "granted" 
 gtag("event", "page_view", { page_title: "Linen apron" });
 // BUG 3: value is a string, not a number
 ecommerce("view_item", { currency: "EUR", value: "49.90", items: [{ item_id: "SKU-APR-01", item_name: "Linen apron", price: 49.90, quantity: 1 }] });
+fbq("track", "ViewContent", { content_ids: ["SKU-APR-01"], value: 49.90, currency: "EUR" }, { eventID: "vc-SKU-APR-01" });
 // BUG 4: the add-to-cart event uses a non-GA4 name
 document.getElementById("add").onclick = function () {
   ecommerce("addToCart", { currency: "EUR", value: 49.90, items: [{ item_id: "SKU-APR-01", item_name: "Linen apron", price: 49.90, quantity: 1 }] });
+  // BUG 9: the pixel AddToCart has no eventID, so the server copy can't be deduplicated
+  fbq("track", "AddToCart", { content_ids: ["SKU-APR-01"], value: 49.90, currency: "EUR" });
 };
 window.auditActions = function () { document.getElementById("add").click(); };
 </script></main></body></html>
