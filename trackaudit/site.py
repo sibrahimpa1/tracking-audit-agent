@@ -7,9 +7,41 @@ from pathlib import Path
 KEYS = ("findings", "counts", "health", "funnel", "checklist", "plan", "timeline", "gtm", "meta", "compare")
 
 
-def build(report: dict, out: Path) -> Path:
+def svc_payload() -> dict:
+    """A week of nightly audits run on the service (trackaudit/service.py demo_run), for the
+    Monitoring and Admin pages."""
+    from .platform import logs
+    from .service import USERS, demo_run, fmt
+    logs.RECENT.clear()
+    svc = demo_run()
+    jobs = sorted(svc.jobs.list(limit=1000), key=lambda j: j["id"])
+    errs = {}
+    for l in logs.RECENT:
+        if l.get("msg") == "job failed" and l.get("job") not in errs:
+            errs[l["job"]] = l.get("error")
+    kinds = {}
+    for j in jobs:
+        k = kinds.setdefault(j["kind"], {"kind": j["kind"], "done": 0, "retried": 0})
+        k["done"] += j["status"] == "done"
+        k["retried"] += j["id"] in errs
+    strip = lambda d: {k: v for k, v in d.items() if not k.startswith("_")}  # noqa: E731
+    runs = [dict(strip(r), at=fmt(r["at"])) for r in svc.s.list("run", limit=100)]
+    tickets = sorted([dict(strip(t), status=t["_status"], history=[{"at": fmt(h["at"]), "what": h["what"]} for h in t["history"]]) for t in svc.s.list("ticket", limit=100)],
+                     key=lambda t: t["key"])
+    return {"users": USERS, "runs": runs, "tickets": tickets, "recon": [dict(strip(r), status=r["_status"]) for r in svc.s.list("recon", limit=100)],
+            "counts": svc.jobs.counts(), "kinds": list(kinds.values()),
+            "notable": [{"id": j["id"], "kind": j["kind"], "attempts": j["attempts"], "error": errs[j["id"]], "at": fmt(j["created_at"]),
+                         "what": j["payload"].get("night") or j["payload"].get("fp")} for j in jobs if j["id"] in errs],
+            "roles": svc.roles.matrix(), "integrations": svc.integrations(), "verify": svc.audit.verify(),
+            "audit": [{"at": fmt(e["at"]), "actor": e["actor"], "action": e["action"], "target": e.get("target"), "detail": e.get("detail"), "hash": e["hash"][:10]}
+                      for e in svc.audit.entries(limit=500)],
+            "logs": [{k: v for k, v in l.items() if k != "ts"} for l in list(logs.RECENT)]}
+
+
+def build(report: dict, out: Path, svc: bool = True) -> Path:
     data = {k: report.get(k) for k in KEYS}
     data["site"] = report["capture"]["site"]
+    data["svc"] = svc_payload() if svc else None
     html = TEMPLATE.replace("/*__DATA__*/null", json.dumps(data, ensure_ascii=False).replace("</", "<\\/"))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
@@ -18,7 +50,7 @@ def build(report: dict, out: Path) -> Path:
 
 TEMPLATE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tracking audit</title>
+<title>Tally · GA4, GTM and Meta CAPI tracking audit and monitoring</title>
 <style>
 :root{--bg:#f3f2ee;--surface:#fcfcfb;--panel:#ffffff;--ink:#0b0b0b;--ink2:#52514e;--muted:#8a877e;--line:#e6e3db;--side:#121216;--side-ink:#d8d6cf;--side-muted:#8d8b85;
 --accent:#6250d6;--accent-soft:#efedfc;--s1:#2a78d6;--s2:#eb6834;--crit:#d03b3b;--serious:#ec835a;--warn:#fab219;--good:#0ca30c;--lowc:#9aa3ad;--code:#f4f3ef;--track:#ecebe6}
@@ -65,7 +97,7 @@ svg text{fill:var(--ink2);font-size:12px}svg .lbl{fill:var(--ink);font-weight:60
 .mob{display:none}
 @media (max-width:980px){.app{grid-template-columns:1fr}aside{position:static;height:auto}.g4{grid-template-columns:repeat(2,1fr)}.g3,.g2,.g21,.g12{grid-template-columns:1fr}main{padding:16px}.row{grid-template-columns:48px 100px minmax(0,1fr)}.row .hs{display:none}}
 </style></head><body>
-<div class="app"><aside><div class="logo"><i></i>Tracking audit</div><div class="site" id="sitename"></div><nav class="nav" id="nav"></nav>
+<div class="app"><aside><div class="logo"><i></i>Tally</div><div class="site" id="sitename"></div><nav class="nav" id="nav"></nav>
 <div class="sect">Demo shops</div><div class="ext"><a href="shop/index.html">Shop with the bugs ↗</a><a href="shop-fixed/index.html">Shop after the fixes ↗</a></div>
 <div class="demo">Demo on synthetic data: a made-up shop with planted bugs, a synthetic GTM export and CAPI log. Captured by a real headless browser.</div></aside>
 <main id="app"></main></div><div class="tip" id="tip"></div>
@@ -96,7 +128,7 @@ function funnelChart(){const rows=D.funnel;const W=380,rowH=44,left=78,maxN=Math
     <rect x="${left}" y="${y+16}" width="${Math.max(sx(ok),2)}" height="12" rx="4" fill="var(--s1)" data-tip="${esc(r.step)}: ${ok} of ${r.expected.length} sent correctly"/>
     <text x="${left+sx(r.expected.length)+8}" y="${y+26}">${ok}/${r.expected.length}</text>`});
   return `<svg viewBox="0 0 ${W} ${rows.length*rowH+6}" width="100%" role="img" aria-label="planned vs correct events per step">${g}</svg><div class="legend"><span><i style="background:var(--s1);opacity:.28"></i>planned events</span><span><i style="background:var(--s1)"></i>sent correctly</span></div>`}
-function nav(){const v=(location.hash.slice(1)||"overview").split("/")[0];const items=[["overview","Overview"],["findings","Findings",ALL().length],["timeline","Event timeline"],["funnel","Funnel"],["gtm","GTM container",D.gtm?D.gtm.findings.length:0],["meta","Meta pixel + CAPI",D.meta?D.meta.findings.length:0],["compare","Before / after"],["checklist","Fix checklist",D.checklist.length],["plan","Tracking plan"]];
+function nav(){const v=(location.hash.slice(1)||"overview").split("/")[0];const items=[["overview","Overview"],["findings","Findings",ALL().length],["timeline","Event timeline"],["funnel","Funnel"],["gtm","GTM container",D.gtm?D.gtm.findings.length:0],["meta","Meta pixel + CAPI",D.meta?D.meta.findings.length:0],["compare","Before / after"],["checklist","Fix checklist",D.checklist.length],...(D.svc?[["monitoring","Monitoring",D.svc.tickets.filter(t=>t.status==="open").length],["admin","Admin"]]:[]),["plan","Tracking plan"]];
   document.getElementById("nav").innerHTML=items.map(([k,l,n])=>`<a href="#${k}" class="${(v===k||(v==="finding"&&k==="findings"))?"on":""}">${l}${n?`<b>${n}</b>`:""}</a>`).join("")}
 function head(t,l){return `<div class="top"><div><h1>${t}</h1><p class="lede">${l}</p></div><button class="theme" onclick="flip()">◐ Theme</button></div>`}
 function overview(){const c=D.counts,cmp=D.compare,leaks=D.timeline.reduce((a,s)=>a+s.events.filter(e=>e.kind==="hit_denied").length,0);
@@ -171,10 +203,40 @@ function tick(id,v){DONE[id]=v;try{localStorage.setItem("ta-done",JSON.stringify
 function plan(){return head("Tracking plan","GA4 recommended ecommerce events. The audit is only as good as this file; a client's own plan replaces it without code changes.")+
   `<div class="card"><table><thead><tr><th>Event</th><th>Step</th><th>Required parameters</th></tr></thead><tbody>${Object.entries(D.plan.events).map(([e,s])=>`<tr><td><code>${esc(e)}</code></td><td>${s.steps.map(esc).join(", ")}</td><td>${Object.entries(s.params).map(([k,v])=>`<span class="tag">${esc(k)}: ${esc(v)}</span>`).join("")}${s.once_per?`<span class="tag">once per ${esc(s.once_per)}</span>`:""}</td></tr>`).join("")}</tbody></table>
   <p class="note">Items need ${Object.keys(D.plan.items_required).map(k=>`<code>${k}</code>`).join(", ")}. Never allowed as parameters: ${D.plan.pii_param_names.map(k=>`<code>${k}</code>`).join(", ")}.</p></div>`}
+
+const eur=n=>"€"+Math.round(n).toLocaleString("en-US");const pc=x=>(x>0?"+":"")+Math.round(x*100)+"%";
+function healthChart(){const R=D.svc.runs,W=640,H=190,l=46,b=26,t=14,step=(W-l-20)/(R.length-1),y=v=>t+(H-t-b)*(1-v/100);
+  let g=[0,50,100].map(v=>`<line x1="${l}" x2="${W-10}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${l-8}" y="${y(v)+4}" text-anchor="end">${v}</text>`).join("");
+  R.forEach((r,i)=>{(r.published||[]).forEach(v=>{const x=l+step*(i-0.5);g+=`<line x1="${x}" x2="${x}" y1="${t}" y2="${H-b}" stroke="${r.cause&&r.cause.version===v.version?"var(--crit)":"var(--accent)"}" stroke-dasharray="3 3"/><text x="${x+4}" y="${H-b-6}" style="font-size:11px;fill:${r.cause&&r.cause.version===v.version?"var(--crit)":"var(--accent)"}" data-tip="GTM version ${v.version}: ${esc(v.name)} · ${esc(v.by)} · ${esc(v.at)}">GTM v${v.version}</text>`})});
+  g+=`<polyline fill="none" stroke="var(--s1)" stroke-width="2.5" points="${R.map((r,i)=>`${l+step*i},${y(r.health)}`).join(" ")}"/>`;
+  R.forEach((r,i)=>{const c=r.new.length&&r.previous?"var(--crit)":"var(--s1)";g+=`<circle cx="${l+step*i}" cy="${y(r.health)}" r="5" fill="${c}" data-tip="${esc(r.night)} 02:00 · health ${r.health} · ${r.fingerprints.length} findings${r.new.length&&r.previous?" · new: "+r.new.length:""}${r.gone.length?" · gone: "+r.gone.length:""}"/><text x="${l+step*i}" y="${y(r.health)-10}" text-anchor="middle" class="lbl">${r.health}</text><text x="${l+step*i}" y="${H-6}" text-anchor="middle">${esc(r.night.split(" ")[0])}</text>`});
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="tracking health per nightly audit">${g}</svg>`}
+function monitoring(){const V=D.svc,R=V.runs,T=V.tickets,C=V.recon;const reg=R.find(r=>r.cause),flagged=C.filter(r=>r.flags.length);
+  const over=flagged.reduce((a,r)=>a+r.flags.filter(f=>f.source==="GA4").reduce((x,f)=>x+f.revenue,0),0);
+  const tk=k=>T.find(t=>t.key===k)||{};const dupT=reg?T.find(t=>t.fp===reg.new[0]):null;
+  return `<div class="top"><div><h1>Monitoring</h1><p class="lede">The same audit, every night at 02:00, on a schedule. Each finding is a ticket that closes only when a later audit stops seeing it. Every morning the shop's orders are reconciled with the purchases GA4 and Meta reported.</p></div></div>
+  <div class="grid g4" style="grid-template-columns:repeat(5,minmax(0,1fr));margin-bottom:14px">${[[R.length,"nightly audits"],[T.filter(t=>t.status==="closed").length+" of "+T.length,"tickets closed by a later audit"],[R.filter(r=>r.cause).length,"regression traced to a GTM version"],[flagged.length,"days flagged by reconciliation"],[eur(over),"GA4 revenue overstated on those days"]].map(k=>`<div class="card kpi"><div class="v">${esc(k[0])}</div><div class="l">${esc(k[1])}</div></div>`).join("")}</div>
+  <div class="grid g21"><div class="card"><h2>Tracking health, night by night</h2>${healthChart()}<p class="note" style="margin:6px 0 0">Dashed lines: GTM container versions published between two audits, from the GTM API.</p></div>
+  ${reg?`<div class="card"><h2 style="color:var(--crit)">Regression, ${esc(reg.night)} 02:00</h2><p style="margin:0 0 8px"><b>${esc(reg.findings.find(f=>f.fp===reg.new[0]).title)}</b>. New since the night before.</p>
+  <div class="fix"><b>Likely cause: GTM version ${reg.cause.version}</b>, “${esc(reg.cause.name)}”, published ${esc(reg.cause.at)} by ${esc(reg.cause.by)}<div class="note" style="margin-top:4px">${reg.cause.changes.map(esc).join(" · ")}</div></div>
+  <div style="margin-top:12px">${dupT.history.map(h=>`<div class="note" style="padding:3px 0"><span class="tag">${esc(h.at)}</span> ${esc(dupT.key)} ${esc(h.what)}</div>`).join("")}</div></div>`:""}</div>
+  <div class="card" style="margin-top:14px"><h2>Reconciliation: orders against reported purchases</h2><table><thead><tr><th>Day</th><th>Shop orders</th><th>GA4 purchases</th><th>against expected</th><th>Meta purchases</th><th>against expected</th><th>Explained by</th></tr></thead><tbody>${C.map(r=>{const g=r.flags.find(f=>f.source==="GA4"),m=r.flags.find(f=>f.source==="Meta");const ex=[...new Set(r.flags.flatMap(f=>f.explained_by))];
+    return `<tr><td><b>${esc(r.day)}</b></td><td>${r.orders} <span class="note">${eur(r.revenue)}</span></td><td>${r.ga4} <span class="note">of ${Math.round(r.expected_ga4)} expected</span></td><td><span class="st ${g?"st-bad":"st-ok"}">${pc(r.gap_ga4)}</span>${g?`<div class="note">${eur(g.revenue)} revenue too high</div>`:""}</td><td>${r.meta} <span class="note">of ${Math.round(r.expected_meta)}</span></td><td><span class="st ${m?"st-bad":"st-ok"}">${pc(r.gap_meta)}</span></td><td>${ex.map(k=>`<span class="tag" data-tip="${esc(tk(k).title)}">${esc(k)}</span>`).join("")||'<span class="note">·</span>'}</td></tr>`}).join("")}</tbody></table>
+  <p class="note" style="margin:8px 0 0">Expected = orders × the consent rate for GA4 (82%) and × the match rate for Meta (90%). A gap beyond 15% is flagged and linked to the findings live that day.</p></div>
+  <div class="card" style="margin-top:14px"><h2>Tickets</h2><table><thead><tr><th>Ticket</th><th>Finding</th><th>Severity</th><th>Status</th><th>Latest</th></tr></thead><tbody>${T.map(t=>`<tr><td><code>${esc(t.key)}</code></td><td>${esc(t.title)}<div class="note">${esc(t.step)} · ${esc(t.rule)}</div></td><td>${sev(t.severity)}</td><td><span class="st ${t.status==="closed"?"st-ok":t.status==="accepted"?"st-info":"st-bad"}">${esc(t.status)}</span></td><td class="note">${esc(t.history[t.history.length-1].at)}: ${esc(t.history[t.history.length-1].what)}${t.accepted?`<div>“${esc(t.accepted.reason)}”</div>`:""}</td></tr>`).join("")}</tbody></table></div>`}
+function admin(){const V=D.svc,R=V.roles,U=V.users;const ref=V.audit.filter(e=>e.action==="refused").length;
+  return `<div class="top"><div><h1>Admin</h1><p class="lede">Every audit, ticket sync, reconciliation and alert is a background job with an idempotency key. Failures retry with backoff; a job that can never succeed waits in the error queue for an admin. Every action, and every refusal, is in a hash-chained audit log.</p></div></div>
+  <div class="grid g4" style="grid-template-columns:repeat(5,minmax(0,1fr));margin-bottom:14px">${[[V.counts.done||0,"jobs done"],[V.notable.length,"recovered on retry"],[V.counts.dead||0,"in the error queue"],[ref,"refused by role"],[V.verify.ok?"intact":"broken","audit chain"]].map((k,i)=>`<div class="card kpi"><div class="v" style="${i===4?"color:var(--good)":""}">${esc(k[0])}</div><div class="l">${esc(k[1])}</div></div>`).join("")}</div>
+  <div class="grid g2"><div class="card"><h2>Jobs</h2><table><thead><tr><th>Kind</th><th>Done</th><th>Retried</th></tr></thead><tbody>${V.kinds.map(k=>`<tr><td><code>${esc(k.kind)}</code></td><td>${k.done}</td><td>${k.retried||"·"}</td></tr>`).join("")}</tbody></table>
+  <h2 style="margin-top:16px">Retries</h2>${V.notable.map(j=>`<div style="padding:8px 0;border-top:1px solid var(--line)"><code>#${j.id} ${esc(j.kind)}</code> <span class="st st-ok">done on attempt ${j.attempts}</span><div class="note">${esc(j.what)} · ${esc(j.error)}</div></div>`).join("")}</div>
+  <div class="card"><h2>Who may do what</h2><table><thead><tr><th>Permission</th>${R.roles.map(r=>`<th style="text-align:center">${esc(r)}</th>`).join("")}</tr></thead><tbody>${Object.keys(R.actions).map(p=>`<tr><td><code>${esc(p)}</code></td>${R.actions[p].map(x=>`<td style="text-align:center">${x?'<span style="color:var(--good)">●</span>':'<span class="note">·</span>'}</td>`).join("")}</tr>`).join("")}</tbody></table>
+  <h2 style="margin-top:16px">Integrations</h2><table><tbody>${V.integrations.map(a=>`<tr><td><b>${esc(a.name)}</b></td><td><span class="st st-info">${esc(a.mode)}</span></td><td>${a.calls}</td><td class="note"><code>${esc(a.env.join(" "))}</code></td></tr>`).join("")}</tbody></table></div></div>
+  <div class="card" style="margin-top:14px"><h2>Audit log, newest first</h2><table><tbody>${V.audit.slice(0,14).map(e=>{const d=e.detail||{},x=d.why||d.reason||d.fp||(d.cause?"GTM version "+d.cause:"")||"";return `<tr><td class="note" style="white-space:nowrap">${esc(e.at)}</td><td><code style="${e.action==="refused"?"color:var(--crit)":""}">${esc(e.action)}</code></td><td>${esc(U[e.actor]?U[e.actor].name:e.actor)} <span class="note">${esc(e.target||"")}</span>${x?`<div class="note">${esc(String(x).slice(0,110))}</div>`:""}</td><td class="note"><code>${esc(e.hash)}</code></td></tr>`}).join("")}</tbody></table></div>
+  <div class="card" style="margin-top:14px"><h2>Structured logs</h2><pre>${V.logs.slice(-14).map(l=>esc(JSON.stringify(l))).join("\n")}</pre></div>`}
 function flip(){const r=document.documentElement,dark=r.dataset.theme?r.dataset.theme==="dark":matchMedia("(prefers-color-scheme: dark)").matches;r.dataset.theme=dark?"light":"dark";try{localStorage.setItem("ta-theme",r.dataset.theme)}catch(e){}}
 try{const t=localStorage.getItem("ta-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}
 function render(){const h=decodeURIComponent(location.hash.slice(1))||"overview";const [v,arg]=h.split("/");
-  const views={overview,findings,timeline,funnel,gtm,meta,compare,checklist,plan,finding:()=>finding(arg)};
+  const views={overview,findings,timeline,funnel,gtm,meta,compare,checklist,plan,monitoring,admin,finding:()=>finding(arg)};
   document.getElementById("app").innerHTML=`<div class="banner">Demo on synthetic data: a made-up shop with planted bugs, a synthetic GTM export and a synthetic CAPI log.</div>`+(views[v]||overview)();
   document.getElementById("sitename").textContent=D.site;nav();bindTips();tip.style.display="none";window.scrollTo(0,0)}
 window.addEventListener("hashchange",render);render();

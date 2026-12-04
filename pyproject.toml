@@ -1,13 +1,14 @@
 [project]
 name = "trackaudit"
 version = "0.1.0"
-description = "GA4 and GTM tracking audit: walk the funnel in headless Chrome, check every push and hit against the tracking plan"
+description = "Tally: GA4, GTM and Meta CAPI tracking audit and monitoring. Walk the funnel in headless Chrome, check every push and hit against the tracking plan, nightly, with tickets and reconciliation"
 requires-python = ">=3.9"
 license = {text = "MIT"}
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "httpx<0.29"]
+service = ["fastapi<0.130", "uvicorn<0.40"]
 live = ["anthropic>=1,<2"]
 
 [tool.setuptools]

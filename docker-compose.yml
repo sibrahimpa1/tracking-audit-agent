@@ -1,0 +1,8 @@
+services:
+  tally:
+    build: .
+    ports: ["8008:8000"]
+    env_file: [.env]
+    environment:
+      TRACKAUDIT_DB: /app/var/service.db
+    volumes: ["./var:/app/var"]

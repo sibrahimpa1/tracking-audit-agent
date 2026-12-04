@@ -1,4 +1,4 @@
-# Tracking audit agent: find broken, missing and duplicate GA4 events before they cost you data
+# Tally: GA4, GTM and Meta CAPI tracking audit and monitoring, before broken events cost you data
 
 This agent walks a shop's funnel in a real browser, from the home page through the cookie
 banner, add to cart, checkout and the thank-you page. On every step it captures each
@@ -29,6 +29,39 @@ This is an open-source MVP on synthetic data. The shop "Fernhill Goods", its GTM
 its CAPI log are all made up. It contains no client code.
 
 ![Overview](docs/screenshots/overview.png)
+
+## The service: monitoring, tickets and reconciliation
+
+The audit also runs as a service (`trackaudit/service.py`, `trackaudit/platform/`), shown on the **Monitoring** and **Admin** pages over a week of nightly audits of the demo shop:
+
+- **Nightly audits as jobs.** Every night a job walks the funnel and audits it; a browser timeout retries with backoff. Findings are compared with the night before by fingerprint (rule, step, event): what is new, what is gone, what came back.
+- **Tickets that close themselves only when fixed.** Each finding is a ticket in the team's tracker (Jira here), synced by a job keyed by fingerprint, so a re-run never files a duplicate. A ticket closes only when a later audit stops seeing the problem, and reopens if it returns. An analyst can accept a known problem with a reason and an expiry date; it stays listed but stops alerting.
+- **Regressions traced to a GTM version.** When a finding is new since last night, the service asks the GTM API which container versions were published between the two audits and names the likely cause in the Slack alert.
+- **Daily reconciliation.** Every morning the shop's orders are compared with the purchases GA4 and Meta reported for the day before. A gap beyond the tolerance is flagged with its revenue effect and linked to the findings live that day.
+- **Roles and a hash-chained audit log**, adapters with mocks (browser, GTM API, GA4 Data API, Meta, shop orders, Jira, Slack, Claude), **structured JSON logs**, SQLite for jobs and state, and a FastAPI service.
+
+![Monitoring: health night by night, a regression traced to a GTM version, reconciliation](docs/screenshots/monitoring.png)
+
+| Role | Can |
+|---|---|
+| Analyst | Run audits, accept known problems, run the reconciliation |
+| Developer | Run audits (after a deploy) |
+| Marketing lead | Read everything |
+| Admin | Run audits and the reconciliation, manage the error queue and settings |
+
+The service, with Docker:
+
+```bash
+cp .env.example .env      # SHOP_BASE, GTM/GA4/Meta credentials, Jira, Slack
+docker compose up --build # http://localhost:8008/docs
+```
+
+| Endpoint | What it does |
+|---|---|
+| `POST /api/audits/run`, `GET /api/runs` | Audit now (the schedule calls the same job); every run with what is new, gone and the GTM versions between (`X-User` stands in for your SSO) |
+| `GET /api/tickets`, `POST /api/tickets/{fingerprint}/accept` | One ticket per finding with its history; accept a known problem |
+| `POST /api/recon/run`, `GET /api/recon` | Orders against GA4 and Meta purchases |
+| `GET /api/jobs`, `/api/errors`, `/api/audit`, `/api/logs`, `/api/health`; `POST /api/errors/{job}/retry\|drop`, `PUT /api/settings/{key}` | Admin |
 
 ## Run it
 

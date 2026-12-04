@@ -24,7 +24,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install pytest
+      - run: pip install pytest "fastapi<0.130" "httpx<0.29"
       - name: Tests (includes a live capture with the runner's Google Chrome)
         run: python -m pytest -q -rs
       - name: Offline demo (recorded captures and explanations)
