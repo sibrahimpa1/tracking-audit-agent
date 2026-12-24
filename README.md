@@ -52,16 +52,31 @@ The audit also runs as a service (`trackaudit/service.py`, `trackaudit/platform/
 The service, with Docker:
 
 ```bash
-cp .env.example .env      # SHOP_BASE, GTM/GA4/Meta credentials, Jira, Slack
-docker compose up --build # http://localhost:8008/docs
+cp .env.example .env                      # set SHOP_BASE and TALLY_TOKENS
+python -m trackaudit token ines           # prints a token and its TALLY_TOKENS entry
+docker compose up --build                 # API on http://localhost:8008/docs, plus the worker
 ```
+
+The API and the worker share one SQLite file. The worker queues the nightly audit and runs the
+jobs. The browser and Slack are connected; GTM, GA4, Meta, shop orders and Jira report themselves
+as off until a client is added, and the parts that need them say so.
 
 | Endpoint | What it does |
 |---|---|
-| `POST /api/audits/run`, `GET /api/runs` | Audit now (the schedule calls the same job); every run with what is new, gone and the GTM versions between (`X-User` stands in for your SSO) |
-| `GET /api/tickets`, `POST /api/tickets/{fingerprint}/accept` | One ticket per finding with its history; accept a known problem |
+| `POST /api/audits/run`, `GET /api/runs` | Audit now; every run with what is new, gone and the GTM versions between |
+| `GET /api/tickets`, `POST /api/tickets/{fingerprint}/accept` | One ticket per finding with its history; accept a known problem until a date |
 | `POST /api/recon/run`, `GET /api/recon` | Orders against GA4 and Meta purchases |
 | `GET /api/jobs`, `/api/errors`, `/api/audit`, `/api/logs`, `/api/health`; `POST /api/errors/{job}/retry\|drop`, `PUT /api/settings/{key}` | Admin |
+| `GET /healthz`, `/readyz` | Liveness and readiness, without a token |
+
+Security and reliability, each covered by a test in `tests/test_security.py`:
+
+- Bearer tokens, stored as SHA-256 and compared in constant time. The service won't start without them.
+- An audit can only open the shops on the operator's list, so the API can't be used to reach files or internal addresses.
+- Personal data is masked before a finding is stored, sent to Slack or shown to the model.
+- A job holds a lease. If its worker dies, another one takes over, and a late result can't overwrite the new one.
+- An audit and the ticket jobs it creates are saved in one transaction. A ticket number is saved before Jira is called, so a retry reuses it.
+- An accepted problem comes back as open on its end date.
 
 ## Run it
 

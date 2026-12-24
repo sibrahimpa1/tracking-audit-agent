@@ -9,7 +9,7 @@ def chrome_or_skip():
     from trackaudit import walker
     try:
         return walker.find_chrome()
-    except SystemExit:
+    except walker.ChromeMissing:
         pytest.skip("no Chrome on this machine")
 
 

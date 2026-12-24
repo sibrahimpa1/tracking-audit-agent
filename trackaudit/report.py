@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import capi as capi_mod
 from . import gtm as gtm_mod
-from .audit import ROOT, SEVERITY, audit, health, load_plan
+from .audit import ROOT, SEVERITY, audit, health, load_plan, redact
 from .compare import compare
 from .explain import explain_all
 
@@ -79,7 +79,7 @@ def build(capture: dict, explainer=None, fixed: dict | None = None, container: d
     rep["funnel"] = funnel(capture, plan, rep["findings"])
     rep["checklist"] = checklist(rep["findings"]) + checklist(rep.get("gtm", {}).get("findings", []))
     rep["plan"] = plan
-    rep["capture"] = capture
+    rep["capture"] = redact(capture, plan)
     return rep
 
 

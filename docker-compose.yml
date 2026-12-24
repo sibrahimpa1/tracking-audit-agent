@@ -1,8 +1,23 @@
+x-tally: &tally
+  build: .
+  env_file: [.env]
+  environment:
+    TRACKAUDIT_DB: /app/var/service.db
+    CHROME: /usr/bin/chromium
+  volumes: ["data:/app/var"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
 services:
-  tally:
-    build: .
-    ports: ["8008:8000"]
-    env_file: [.env]
-    environment:
-      TRACKAUDIT_DB: /app/var/service.db
-    volumes: ["./var:/app/var"]
+  api:
+    <<: *tally
+    ports: ["127.0.0.1:8008:8000"]
+  worker:
+    <<: *tally
+    command: ["python", "-m", "trackaudit.worker"]
+    healthcheck: {disable: true}
+    stop_grace_period: 2m
+
+volumes:
+  data:

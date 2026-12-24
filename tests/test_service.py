@@ -1,3 +1,5 @@
+import hashlib
+
 import pytest
 
 from trackaudit import capi
@@ -113,19 +115,30 @@ def test_roles(user, fn, args):
         getattr(svc, fn)(user, *args)
 
 
-def test_api():
+TOKENS = {u: f"token-of-{u}" for u in S.USERS}
+
+
+def client(svc, **kw):
     pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
 
     from trackaudit.api import make_app
+    return TestClient(make_app(svc, {hashlib.sha256(t.encode()).hexdigest(): u for u, t in TOKENS.items()}, **kw), raise_server_exceptions=False)
+
+
+def auth(user):
+    return {"Authorization": f"Bearer {TOKENS[user]}"}
+
+
+def test_api():
     svc, clock = fresh({"a": "buggy"})
-    c = TestClient(make_app(svc))
-    assert c.post("/api/audits/run", json={"night": "a"}, headers={"X-User": "hana"}).status_code == 403
-    assert c.post("/api/audits/run", json={"night": "a"}, headers={"X-User": "ines"}).status_code == 202
+    c = client(svc)
+    assert c.post("/api/audits/run", json={"night": "a"}, headers=auth("hana")).status_code == 403
+    assert c.post("/api/audits/run", json={"night": "a"}, headers=auth("ines")).status_code == 202
     drain(svc, clock)
-    assert len(c.get("/api/tickets", headers={"X-User": "hana"}).json()) == 10
-    r = c.post("/api/tickets/item_incomplete:home:view_item_list/accept", json={"reason": "known", "until": "2027-01-01"}, headers={"X-User": "ines"})
+    assert len(c.get("/api/tickets", headers=auth("hana")).json()) == 10
+    r = c.post("/api/tickets/item_incomplete:home:view_item_list/accept", json={"reason": "known", "until": "2027-01-01"}, headers=auth("ines"))
     assert r.json()["_status"] == "accepted"
-    assert c.post("/api/tickets/nope/accept", json={"reason": "x"}, headers={"X-User": "ines"}).status_code == 404
-    assert c.get("/api/runs", headers={"X-User": "kofi"}).json()[0]["health"] == 37
-    assert c.get("/api/health").json()["audit"]["ok"]
+    assert c.post("/api/tickets/nope/accept", json={"reason": "x", "until": "2027-01-01"}, headers=auth("ines")).status_code == 404
+    assert c.get("/api/runs", headers=auth("kofi")).json()[0]["health"] == 37
+    assert c.get("/api/health", headers=auth("kofi")).json()["audit"]["ok"]

@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import calendar
 import copy
-import json
+import datetime
 import logging
+import re
 import time
 
 from .audit import ROOT
@@ -27,7 +28,7 @@ from .platform.adapters import Mock
 from .platform.audit import Audit
 from .platform.auth import Forbidden, Roles
 from .platform.jobs import Jobs, Permanent
-from .platform.store import Store
+from .platform.store import Conflict, Store
 from .report import build
 
 log = logging.getLogger("trackaudit")
@@ -36,9 +37,17 @@ USERS = {"ines": {"name": "Ines Moreau", "role": "Analyst"}, "kofi": {"name": "K
          "hana": {"name": "Hana Sato", "role": "Marketing lead"}, "ravi": {"name": "Ravi Patel", "role": "Admin"}}
 PERMISSIONS = {
     "audit.run": ["Analyst", "Developer", "Admin"], "finding.accept": ["Analyst"], "recon.run": ["Analyst", "Admin"],
-    "errors.manage": ["Admin"], "settings.edit": ["Admin"], "read": ["Analyst", "Developer", "Marketing lead", "Admin"],
+    "errors.manage": ["Admin"], "settings.edit": ["Admin"], "worker.run": ["Admin"], "read": ["Analyst", "Developer", "Marketing lead", "Admin"],
 }
 DEFAULT_SETTINGS = {"audit_hour": 2, "recon_hour": 6, "recon_tolerance": 0.15, "alert_channel": "#tracking", "ticket_project": "FERN"}
+SETTING_CHECKS = {
+    "audit_hour": lambda v: type(v) is int and 0 <= v <= 23,
+    "recon_hour": lambda v: type(v) is int and 0 <= v <= 23,
+    "recon_tolerance": lambda v: type(v) in (int, float) and 0 < v <= 1,
+    "alert_channel": lambda v: isinstance(v, str) and re.fullmatch(r"#[\w-]{1,79}", v),
+    "ticket_project": lambda v: isinstance(v, str) and re.fullmatch(r"[A-Z][A-Z0-9]{1,9}", v),
+}
+MAX_ACCEPT_DAYS = 366
 ENV = {"Browser": ["CHROME"], "GTM API": ["GTM_ACCOUNT_ID", "GTM_CONTAINER_ID", "GOOGLE_APPLICATION_CREDENTIALS"],
        "GA4 Data API": ["GA4_PROPERTY_ID", "GOOGLE_APPLICATION_CREDENTIALS"], "Meta Insights": ["META_PIXEL_ID", "META_ACCESS_TOKEN"],
        "Shop orders": ["SHOP_API_URL", "SHOP_API_TOKEN"], "Jira": ["JIRA_URL", "JIRA_TOKEN"], "Slack": ["SLACK_WEBHOOK_URL"],
@@ -56,17 +65,29 @@ def day_name(ts):
     return f"{time.strftime('%a', t)} {t.tm_mday} {time.strftime('%b', t)}"
 
 
+def slack_text(s):
+    """Event names come from the audited site: '<!channel>' or a link must arrive as plain text."""
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _gap(reported, expected):
+    """Relative gap; a day without orders is only a problem when purchases were reported anyway."""
+    if expected:
+        return reported / expected - 1
+    return 1.0 if reported else 0.0
+
+
 def fp(f):
     return f"{f['rule']}:{f['step']}:{f['event']}"
 
 
 class Service:
-    def __init__(self, server_events, store=None, adapters=None):
+    def __init__(self, server_events, store=None, adapters=None, allowed_bases=()):
         self.s = store or Store()
         self.audit = Audit(self.s)
         self.jobs = Jobs(self.s, self.audit, base_delay=120)
         self.roles = Roles(USERS, PERMISSIONS)
-        self.server_events = server_events
+        self.server_events, self.allowed_bases = server_events, list(allowed_bases)
         self.adapters = adapters or {k: Mock(k) for k in ENV}
         for k, v in DEFAULT_SETTINGS.items():
             if self.s.setting(k) is None:
@@ -74,7 +95,7 @@ class Service:
         self.jobs.handler("audit.nightly")(lambda p, j: self._audit(p))
         self.jobs.handler("ticket.sync")(lambda p, j: self._ticket(p))
         self.jobs.handler("recon.daily")(lambda p, j: self._recon(p))
-        self.jobs.handler("notify")(lambda p, j: self.adapters["Slack"].call("send", channel=self.s.setting("alert_channel"), text=p["text"]))
+        self.jobs.handler("notify")(lambda p, j: self.adapters["Slack"].call("send", channel=self.s.setting("alert_channel"), text=slack_text(p["text"])))
 
     def _require(self, user, perm):
         try:
@@ -91,19 +112,22 @@ class Service:
         """user is None for the nightly schedule; people with audit.run can start one by hand."""
         if user is not None:
             self._require(user, "audit.run")
+        if base:  # the browser opens this address from inside your network
+            base = base.rstrip("/") + "/"
+            if base not in self.allowed_bases:
+                raise ValueError("That shop is not on the list. Add it to TALLY_ALLOWED_BASES.")
         return self.jobs.enqueue("audit.nightly", {"night": night, "base": base, "by": user or "scheduler"}, key=f"audit:{night}")
 
     def _audit(self, p):
         cap = self.adapters["Browser"].call("capture", base=p.get("base"), night=p["night"])
         rep = build(cap, None, server_events=self.server_events)
         found = {fp(f): f for f in rep["findings"]}
-        runs = self.s.list("run", limit=1000)
-        prev = runs[-1] if runs else None
+        prev = self.s.last("run", exclude_id=p["night"])
         before = set(prev["fingerprints"]) if prev else set()
         new, gone = sorted(set(found) - before), sorted(before - set(found))
         cause, between = None, []
         if prev:
-            versions = self.adapters["GTM API"].call("versions")
+            versions = self.adapters["GTM API"].call("versions") or []  # not connected: no cause to name
             between = [{"version": v["id"], "name": v["name"], "by": v["by"], "at": fmt(v["published_at"]), "changes": v.get("changes", [])}
                        for v in versions if prev["at"] < v["published_at"] <= self.s.clock()]
             if new and between:
@@ -111,79 +135,122 @@ class Service:
         run = {"night": p["night"], "at": self.s.clock(), "health": rep["health"], "counts": rep["counts"], "fingerprints": sorted(found),
                "findings": [{"fp": k, "id": f["id"], "rule": f["rule"], "severity": f["severity"], "step": f["step"], "title": f["title"]} for k, f in found.items()],
                "new": new, "gone": gone, "cause": cause, "published": between, "previous": prev and prev["night"]}
-        self.s.put("run", p["night"], run, status="done")
-        for k, f in found.items():
-            t = self.s.get("ticket", k)
-            if t is None or t["_status"] == "closed":
-                self.jobs.enqueue("ticket.sync", {"fp": k, "action": "reopen" if t else "open", "night": p["night"], "title": f["title"], "severity": f["severity"],
-                                                  "fix": f["fix"], "rule": f["rule"], "step": f["step"]}, key=f"ticket:{k}:{p['night']}")
-        for k in gone:
-            t = self.s.get("ticket", k)
-            if t and t["_status"] in ("open", "accepted"):
-                self.jobs.enqueue("ticket.sync", {"fp": k, "action": "close", "night": p["night"]}, key=f"ticket:{k}:{p['night']}")
-        alerting = [k for k in new if (self.s.get("ticket", k) or {}).get("_status") != "accepted"]
-        if prev and alerting:
-            crit = [found[k]["title"] for k in alerting]
-            why = f" Likely cause: GTM version {cause['version']} ({cause['name']}) published {cause['at']} by {cause['by']}." if cause else ""
-            self.notify(f"Tracking regression on {p['night']}: {'; '.join(crit)}.{why}", f"notify:regression:{p['night']}")
-            self.audit.record("system", "regression.detected", f"run:{p['night']}", {"new": alerting, "cause": cause and cause["version"]})
+        # one transaction: a crash leaves either the whole night or nothing for the retry to redo
+        with self.s.tx():
+            self.s.put("run", p["night"], run, status="done")
+            tickets = {t["fp"]: t for t in self.s.list("ticket")}
+            ended = self._end_acceptances(tickets)
+            for k, f in found.items():
+                t = tickets.get(k)
+                if t is None or t["_status"] == "closed":
+                    self.jobs.enqueue("ticket.sync", {"fp": k, "action": "reopen" if t else "open", "night": p["night"], "title": f["title"], "severity": f["severity"],
+                                                      "fix": f["fix"], "rule": f["rule"], "step": f["step"]}, key=f"ticket:{k}:{p['night']}")
+            for k, t in tickets.items():  # every ticket still open, not only last night's findings
+                if k not in found and t["_status"] != "closed":
+                    self.jobs.enqueue("ticket.sync", {"fp": k, "action": "close", "night": p["night"]}, key=f"ticket:{k}:{p['night']}")
+            alerting = [k for k in new if (tickets.get(k) or {}).get("_status") != "accepted"]
+            if prev and alerting:
+                titles = [found[k]["title"] for k in alerting]
+                why = f" Likely cause: GTM version {cause['version']} ({cause['name']}) published {cause['at']} by {cause['by']}." if cause else ""
+                self.notify(f"Tracking regression on {p['night']}: {'; '.join(titles)}.{why}", f"notify:regression:{p['night']}")
+                self.audit.record("system", "regression.detected", f"run:{p['night']}", {"new": alerting, "cause": cause and cause["version"]})
+            still = [k for k in ended if k in found]
+            if still:
+                self.notify("Accepted until today and still broken: " + "; ".join(found[k]["title"] for k in still), f"notify:acceptance:{p['night']}")
         log.info("audit done", extra={"ctx": {"night": p["night"], "health": rep["health"], "new": len(new), "gone": len(gone)}})
         return {"health": rep["health"], "new": len(new), "gone": len(gone)}
 
+    def _end_acceptances(self, tickets):
+        """Accepted risks whose date has passed are open problems again."""
+        today = time.strftime("%Y-%m-%d", time.gmtime(self.s.clock()))
+        ended = []
+        for k, t in tickets.items():
+            if t["_status"] == "accepted" and t["accepted"]["until"] <= today:
+                data = {x: v for x, v in t.items() if not x.startswith("_") and x != "accepted"}
+                data["history"] = t["history"] + [{"at": self.s.clock(), "what": f"acceptance ended {t['accepted']['until']}"}]
+                self.s.put("ticket", k, data, status="open", expect_version=t["_version"])
+                self.audit.record("system", "acceptance.ended", f"ticket:{t['key']}", {"until": t["accepted"]["until"]})
+                t.update(data, _status="open")
+                ended.append(k)
+        return ended
+
     # ---------------------------------------------------------------- tickets
     def _ticket(self, p):
-        t = self.s.get("ticket", p["fp"])
-        proj = self.s.setting("ticket_project")
-        if p["action"] == "open":
-            n = len(self.s.list("ticket", limit=1000)) + 101
-            self.adapters["Jira"].call("create", key=f"{proj}-{n}", summary=p["title"])
-            data = {"fp": p["fp"], "key": f"{proj}-{n}", "title": p["title"], "severity": p["severity"], "rule": p["rule"], "step": p["step"], "fix": p["fix"],
-                    "history": [{"at": self.s.clock(), "what": f"opened by the {p['night']} audit"}]}
-            self.s.put("ticket", p["fp"], data, status="open")
+        t, action = self.s.get("ticket", p["fp"]), p["action"]
+        if (t["_status"] if t else None) in {"open": ("open", "accepted"), "reopen": ("open", "accepted"), "close": (None, "closed")}[action]:
+            return {"skipped": "already done"}
+        if action == "open":
+            if t is None:  # the number is saved before Jira hears about it, so a retry reuses it
+                key = f"{self.s.setting('ticket_project')}-{self.s.next_number('ticket', 101)}"
+                t = {"fp": p["fp"], "key": key, "title": p["title"], "severity": p["severity"], "rule": p["rule"], "step": p["step"], "fix": p["fix"], "history": []}
+                self.s.put("ticket", p["fp"], t, status="filing")
+                t = self.s.get("ticket", p["fp"])
+            self.adapters["Jira"].call("create", key=t["key"], summary=p["title"])
+            status, what = "open", f"opened by the {p['night']} audit"
         else:
-            data = {k: v for k, v in t.items() if not k.startswith("_")}
-            if p["action"] == "close" and t["_status"] == "closed":
-                return {"skipped": "already closed"}
-            self.adapters["Jira"].call("transition", key=t["key"], to="Done" if p["action"] == "close" else "Reopened")
-            what = (f"closed: the {p['night']} audit no longer sees it" if p["action"] == "close" else f"reopened: back in the {p['night']} audit")
-            data["history"] = t["history"] + [{"at": self.s.clock(), "what": what}]
-            self.s.put("ticket", p["fp"], data, status="closed" if p["action"] == "close" else "open")
-        self.audit.record("system", f"ticket.{p['action']}", f"ticket:{data['key']}", {"fp": p["fp"]})
-        return {"ticket": data["key"], "action": p["action"]}
+            status = "closed" if action == "close" else "open"
+            self.adapters["Jira"].call("transition", key=t["key"], to="Done" if action == "close" else "Reopened")
+            what = f"closed: the {p['night']} audit no longer sees it" if action == "close" else f"reopened: back in the {p['night']} audit"
+        data = {k: v for k, v in t.items() if not k.startswith("_")}
+        data["history"] = t["history"] + [{"at": self.s.clock(), "what": what}]
+        with self.s.tx():
+            self.s.put("ticket", p["fp"], data, status=status, expect_version=t["_version"])
+            self.audit.record("system", f"ticket.{action}", f"ticket:{data['key']}", {"fp": p["fp"]})
+        return {"ticket": data["key"], "action": action}
 
     def accept(self, user, fprint, reason, until):
         """Accept a known problem: it stays on the ticket list but stops alerting until the date."""
         self._require(user, "finding.accept")
         t = self.s.get("ticket", fprint)
-        if t is None or t["_status"] != "open":
+        if t is None:
             raise KeyError(fprint)
-        if not reason.strip():
-            raise ValueError("say why the risk is accepted")
+        if t["_status"] != "open":
+            raise ValueError(f"the ticket is {t['_status']}")
+        reason = str(reason or "").strip()
+        if not reason or len(reason) > 500:
+            raise ValueError("say why the risk is accepted, in at most 500 characters")
+        try:
+            end = datetime.date.fromisoformat(until)
+        except (TypeError, ValueError):
+            raise ValueError("until must be a date, YYYY-MM-DD")
+        today = datetime.date(*time.gmtime(self.s.clock())[:3])
+        if not today < end <= today + datetime.timedelta(days=MAX_ACCEPT_DAYS):
+            raise ValueError(f"until must be a future date within {MAX_ACCEPT_DAYS} days")
+        until = end.isoformat()
         data = {k: v for k, v in t.items() if not k.startswith("_")}
-        data.update(accepted={"by": user, "reason": reason.strip(), "until": until})
+        data.update(accepted={"by": user, "reason": reason, "until": until})
         data["history"] = t["history"] + [{"at": self.s.clock(), "what": f"risk accepted by {USERS[user]['name']} until {until}"}]
-        self.s.put("ticket", fprint, data, status="accepted")
+        with self.s.tx():
+            self.s.put("ticket", fprint, data, status="accepted", expect_version=t["_version"])
+            self.audit.record(user, "finding.accepted", f"ticket:{t['key']}", {"reason": reason, "until": until}, USERS[user]["role"])
         self.adapters["Jira"].call("comment", key=t["key"], text=reason)
-        self.audit.record(user, "finding.accepted", f"ticket:{t['key']}", {"reason": reason.strip(), "until": until}, USERS[user]["role"])
 
     # ---------------------------------------------------------------- reconciliation
     def run_recon(self, user, day):
-        self._require(user, "recon.run")
+        """user is None for the morning schedule."""
+        if user is not None:
+            self._require(user, "recon.run")
         return self.jobs.enqueue("recon.daily", {"day": day}, key=f"recon:{day}")
+
+    def can_reconcile(self):
+        return all(self.adapters[k].status()["mode"] != "off" for k in ("Shop orders", "GA4 Data API", "Meta Insights"))
 
     def _recon(self, p):
         orders = self.adapters["Shop orders"].call("orders", day=p["day"])
         ga4 = self.adapters["GA4 Data API"].call("purchases", day=p["day"])
         meta = self.adapters["Meta Insights"].call("purchases", day=p["day"])
+        off = [n for n, r in (("Shop orders", orders), ("GA4 Data API", ga4), ("Meta Insights", meta)) if r is None]
+        if off:
+            raise Permanent(f"not connected: {', '.join(off)}")
         consent = orders["consent_rate"]
         exp_ga4 = orders["count"] * consent
         exp_meta = orders["count"] * orders["meta_match_rate"]
         tol = self.s.setting("recon_tolerance")
-        gap_ga4, gap_meta = ga4["count"] / exp_ga4 - 1, meta["count"] / exp_meta - 1
+        gap_ga4, gap_meta = _gap(ga4["count"], exp_ga4), _gap(meta["count"], exp_meta)
         # the problems live that day: the audit at its start and the one at its end
-        nights = [r for r in self.s.list("run", limit=1000) if r["night"] == p["day"] or r["previous"] == p["day"]]
+        nights = [r for r in self.s.list("run") if r["night"] == p["day"] or r["previous"] == p["day"]]
         live = set().union(*[r["fingerprints"] for r in nights]) if nights else set()
-        open_t = [t for t in self.s.list("ticket", limit=1000) if t["fp"] in live and t["rule"] in ("duplicate_event", "capi_dedup", "missing_event", "consent_leak")]
+        open_t = [t for t in self.s.list("ticket") if t["fp"] in live and t["rule"] in ("duplicate_event", "capi_dedup", "missing_event", "consent_leak")]
         flags = []
         if abs(gap_ga4) > tol:
             flags.append({"source": "GA4", "gap": round(gap_ga4, 3), "revenue": round(ga4["revenue"] - orders["revenue"] * consent, 2),
@@ -207,9 +274,12 @@ class Service:
         self._require(user, "settings.edit")
         if k not in DEFAULT_SETTINGS:
             raise KeyError(k)
-        old = self.s.setting(k)
-        self.s.set_setting(k, v)
-        self.audit.record(user, "setting.changed", f"setting:{k}", {"from": old, "to": v}, USERS[user]["role"])
+        if not SETTING_CHECKS[k](v):
+            raise ValueError(f"{k} can't be {str(v)[:40]!r}")
+        with self.s.tx():
+            old = self.s.setting(k)
+            self.s.set_setting(k, v)
+            self.audit.record(user, "setting.changed", f"setting:{k}", {"from": old, "to": v}, USERS[user]["role"])
 
     def integrations(self):
         return [dict(a.status(), env=ENV[k]) for k, a in self.adapters.items()]
@@ -322,6 +392,3 @@ def demo_run():
     svc.update_setting("ravi", "recon_tolerance", 0.12)
     return svc
 
-
-def _dump(svc):  # pragma: no cover - debugging aid
-    print(json.dumps({"runs": svc.s.list("run"), "tickets": svc.s.list("ticket"), "recon": svc.s.list("recon")}, indent=1, default=str))

@@ -9,6 +9,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent.parent
 SEVERITY = {"critical": 0, "high": 1, "medium": 2, "low": 3}
@@ -122,16 +123,16 @@ def audit(capture: dict, plan: dict | None = None) -> dict:
             key = spec.get("once_per")
             if key and key in p:
                 seen_tx.setdefault((ev, p[key]), []).append(p)
-        # 5. PII in any push
-        for p in pushes:
+        # 5. PII in any push, or in a hit that a tag filled from elsewhere
+        flagged = set()
+        for p in pushes + [{"event": h["en"], **(h.get("params") or {})} for h in step["hits"]]:
             for param, value in _flatten(p):
-                pii = param.split(".")[-1] in plan["pii_param_names"] or any(
-                    re.search(rx, str(value)) for k, rx in plan["pii_patterns"].items() if k == "email")
-                if pii and isinstance(value, str):
+                if is_pii(param, value, plan) and (p["event"], param) not in flagged:
+                    flagged.add((p["event"], param))
                     add("pii", "critical", name, p["event"], f"personal data in '{p['event']}'.{param}",
                         "GA4 terms forbid sending personal data. An email address in an event parameter is stored in GA4 and in any linked BigQuery export.",
                         f"Remove '{param}' from the '{p['event']}' push. If the email is needed, hash it server-side for user-provided data, never in event params.",
-                        {"param": param, "value": _mask(value)})
+                        {"param": param, "value": mask(value)})
         # 6. consent: GA4 hits sent while analytics_storage was denied
         for h in step["hits"]:
             if h["consent"] != "granted":
@@ -152,6 +153,9 @@ def audit(capture: dict, plan: dict | None = None) -> dict:
     planned = sum(len([s for s in spec["steps"]]) for spec in expected.values())
     clean = planned - len({(f.step, f.event) for f in found if f.event in expected})
     score = health(counts)
+    for f in found:  # evidence ends up in reports, tickets and the model prompt
+        f.evidence = redact(f.evidence, plan)
+        f.detail = redact(f.detail, plan)
     return {"findings": [f.to_dict() for f in found], "counts": counts, "health": score,
             "events_checked": planned, "events_clean": max(0, clean)}
 
@@ -177,5 +181,37 @@ def _flatten(obj, prefix=""):
         yield prefix, obj
 
 
-def _mask(value: str) -> str:
-    return re.sub(r"(^.).*(@.).*", r"\1***\2***", value)
+INTL_PHONE = re.compile(r"\+\d[\d\s().-]{6,}\d")
+LOCAL_PHONE = re.compile(r"\(?\d[\d().-]*\s[\d\s().-]*\d")
+
+
+def _phone(value: str) -> bool:
+    """A phone number written as one. Bare digits are left alone: they are usually an ID or a time."""
+    return bool(INTL_PHONE.search(value)) or bool(LOCAL_PHONE.fullmatch(value.strip()) and 8 <= sum(c.isdigit() for c in value) <= 15)
+
+
+def is_pii(param: str, value, plan: dict) -> bool:
+    if value is None or value == "" or isinstance(value, bool):
+        return False
+    if re.sub(r"\[\d+\]$", "", param).split(".")[-1].lower() in plan["pii_param_names"]:
+        return True
+    return isinstance(value, str) and (bool(re.search(plan["pii_patterns"]["email"], unquote(value))) or _phone(value))
+
+
+def mask(value) -> str:
+    value = unquote(str(value))
+    m = re.match(r"^(.)[^@]*(@.)", value)
+    return f"{m.group(1)}***{m.group(2)}***" if m else f"{value[:1]}***"
+
+
+def redact(obj, plan: dict, key: str = ""):
+    """A copy with every personal value masked."""
+    if isinstance(obj, dict):
+        return {k: redact(v, plan, k) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [redact(v, plan, key) for v in obj]
+    if is_pii(key, obj, plan):
+        if isinstance(obj, str) and key.lower() not in plan["pii_param_names"] and not LOCAL_PHONE.fullmatch(obj.strip()):
+            return INTL_PHONE.sub("+***", re.sub(plan["pii_patterns"]["email"], lambda m: mask(m.group()), unquote(obj)))
+        return mask(obj)
+    return obj

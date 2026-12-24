@@ -21,6 +21,10 @@ FUNNEL = [("home", "index.html"), ("product", "product.html"), ("cart", "cart.ht
           ("checkout", "checkout.html"), ("purchase", "thanks.html")]
 
 
+class ChromeMissing(RuntimeError):
+    """No browser to capture with. An ordinary error, so a job fails and the worker lives."""
+
+
 def find_chrome() -> str:
     candidates = [os.environ.get("CHROME", ""), shutil.which("google-chrome") or "", shutil.which("chromium") or "",
                   shutil.which("chromium-browser") or ""]
@@ -29,16 +33,19 @@ def find_chrome() -> str:
     for c in candidates:
         if c and os.path.exists(c):
             return c
-    raise SystemExit("No Chrome found. Set CHROME=/path/to/chrome, or use the recorded captures (offline demo).")
+    raise ChromeMissing("No Chrome found. Set CHROME=/path/to/chrome, or use the recorded captures (offline demo).")
 
 
 def capture_page(chrome: str, url: str, timeout: int = 60) -> dict:
     profile = tempfile.mkdtemp(prefix="ta-")
     try:
-        out = subprocess.run([chrome, "--headless=new" if "headless-shell" not in chrome else "--headless", "--no-sandbox",
-                              "--disable-gpu", "--allow-file-access-from-files", f"--user-data-dir={profile}",
-                              "--virtual-time-budget=3000", "--dump-dom", url],
-                             capture_output=True, text=True, timeout=timeout).stdout
+        flags = ["--headless=new" if "headless-shell" not in chrome else "--headless", "--disable-gpu", f"--user-data-dir={profile}",
+                 "--virtual-time-budget=3000"]
+        if url.startswith("file:"):
+            flags.append("--allow-file-access-from-files")
+        if os.environ.get("CHROME_NO_SANDBOX") == "1":  # containers without user namespaces
+            flags.append("--no-sandbox")
+        out = subprocess.run([chrome, *flags, "--dump-dom", url], capture_output=True, text=True, timeout=timeout).stdout
     finally:
         shutil.rmtree(profile, ignore_errors=True)
     m = re.search(r'<pre id="__audit">(.*?)</pre>', out, re.S)

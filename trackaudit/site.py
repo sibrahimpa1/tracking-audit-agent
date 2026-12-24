@@ -42,7 +42,7 @@ def build(report: dict, out: Path, svc: bool = True) -> Path:
     data = {k: report.get(k) for k in KEYS}
     data["site"] = report["capture"]["site"]
     data["svc"] = svc_payload() if svc else None
-    html = TEMPLATE.replace("/*__DATA__*/null", json.dumps(data, ensure_ascii=False).replace("</", "<\\/"))
+    html = TEMPLATE.replace("/*__DATA__*/null", json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
     return out
@@ -110,7 +110,7 @@ const srcOf=f=>f.id[0]==="M"?"Meta CAPI":f.id[0]==="G"?"GTM":"Browser";
 const ALL=()=>D.findings.concat(D.gtm?D.gtm.findings.map(g=>({...g,step:"container",event:(g.evidence.tag||g.evidence.trigger||g.evidence.variable||"")})):[]);
 let FILT={sev:"all",src:"all"};let DONE={};try{DONE=JSON.parse(localStorage.getItem("ta-done")||"{}")}catch(e){}
 const tip=document.getElementById("tip");
-function hover(el,html){el.addEventListener("mousemove",e=>{tip.innerHTML=html;tip.style.display="block";tip.style.left=Math.min(e.clientX+14,innerWidth-300)+"px";tip.style.top=(e.clientY+14)+"px"});el.addEventListener("mouseleave",()=>tip.style.display="none")}
+function hover(el,html){el.addEventListener("mousemove",e=>{tip.textContent=html;tip.style.display="block";tip.style.left=Math.min(e.clientX+14,innerWidth-300)+"px";tip.style.top=(e.clientY+14)+"px"});el.addEventListener("mouseleave",()=>tip.style.display="none")}
 function bindTips(){document.querySelectorAll("[data-tip]").forEach(el=>hover(el,el.getAttribute("data-tip")))}
 function gauge(v,size=150,label="health"){const r=size/2-12,c=2*Math.PI*r,col=v>=80?"var(--good)":v>=50?"var(--warn)":"var(--crit)";
   return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${label} ${v} of 100"><circle cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke="var(--track)" stroke-width="12"/>
@@ -169,7 +169,7 @@ function timeline(){const K={push:["var(--s1)","dataLayer push"],consent:["var(-
   D.timeline.forEach(s=>{g+=`<text x="0" y="${y+30}" class="lbl">${esc(s.step)}</text>`;lanes.forEach((ln,li)=>{const evs=s.events.filter(e=>ln==="push"?(e.kind==="push"||e.kind==="consent"):ln==="hit"?e.kind.startsWith("hit"):e.kind==="pixel");const ly=y+li*22+10;
       g+=`<line x1="${left}" y1="${ly}" x2="${W-10}" y2="${ly}" stroke="var(--line)"/>`;
       evs.forEach((e,j)=>{const x=left+12+j*step;const [col,lab]=K[e.kind];const f=D.findings.find(f=>f.step===s.step&&f.event===e.name&&(e.kind==="hit_denied"?f.rule==="consent_leak":e.kind==="pixel"?f.rule==="capi_dedup":e.kind==="push"?!["consent_leak","capi_dedup"].includes(f.rule):false));
-        g+=`<g data-tip="${esc(lab)}: <b>${esc(e.name)}</b>${e.id?` · eventID ${esc(e.id)}`:e.kind==="pixel"?" · no eventID":""}${f?` · ${f.id}`:""}"><circle cx="${x}" cy="${ly}" r="${f?7:5.5}" fill="${col}" stroke="var(--panel)" stroke-width="2"/>${f?`<circle cx="${x}" cy="${ly}" r="10" fill="none" stroke="var(--crit)" stroke-width="1.5"/>`:""}<text x="${x+12}" y="${ly+4}" style="font-size:11px">${esc(e.name.length>14?e.name.slice(0,13)+"…":e.name)}</text></g>`})});y+=76});
+        g+=`<g data-tip="${esc(lab)}: ${esc(e.name)}${e.id?` · eventID ${esc(e.id)}`:e.kind==="pixel"?" · no eventID":""}${f?` · ${f.id}`:""}"><circle cx="${x}" cy="${ly}" r="${f?7:5.5}" fill="${col}" stroke="var(--panel)" stroke-width="2"/>${f?`<circle cx="${x}" cy="${ly}" r="10" fill="none" stroke="var(--crit)" stroke-width="1.5"/>`:""}<text x="${x+12}" y="${ly+4}" style="font-size:11px">${esc(e.name.length>14?e.name.slice(0,13)+"…":e.name)}</text></g>`})});y+=76});
   return head("Event timeline","Everything each step did, in order: dataLayer pushes, GA4 hits with their consent state, and Meta pixel events. A ring marks an event with a finding. Hover any dot.")+
   `<div class="card"><svg viewBox="0 0 ${W} ${y}" width="100%" role="img" aria-label="event timeline per funnel step">${g}</svg>
   <div class="legend">${Object.values(K).map(([c,l])=>`<span><i style="background:${c};border-radius:50%"></i>${l}</span>`).join("")}<span><i style="border:1.5px solid var(--crit);background:none;border-radius:50%"></i>has a finding</span></div>

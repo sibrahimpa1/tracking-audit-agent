@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  CHROME_NO_SANDBOX: "1"  # the runner opens only this repo's own demo shop
+
 jobs:
   test:
     runs-on: ${{ matrix.os }}
@@ -20,8 +23,8 @@ jobs:
           - os: ubuntu-latest
             python: "3.12"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ matrix.python }}
       - run: pip install pytest "fastapi<0.130" "httpx<0.29"
@@ -35,10 +38,23 @@ jobs:
   any-site:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
       - run: pip install pytest playwright
       - name: Any-site audit with Playwright (the runner's Google Chrome) over HTTP
         run: python -m pytest -q -rs tests/test_sitewalk_live.py
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: docker build -t tally .
+      - name: The container runs as a normal user, refuses to start open, and becomes ready
+        run: |
+          test "$(docker run --rm tally id -u)" = 10001
+          ! docker run --rm tally
+          docker run -d --name t -e TALLY_DEV_AUTH=1 -p 127.0.0.1:8008:8000 tally
+          for i in $(seq 20); do curl -fs http://127.0.0.1:8008/readyz && exit 0; sleep 1; done
+          docker logs t; exit 1

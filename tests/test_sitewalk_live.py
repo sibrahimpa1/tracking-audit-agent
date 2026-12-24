@@ -15,7 +15,7 @@ def test_sitewalk_over_http():
     from trackaudit import walker
     try:
         chrome = walker.find_chrome()
-    except SystemExit:
+    except walker.ChromeMissing:
         pytest.skip("no Chrome")
     if "headless-shell" in chrome:
         pytest.skip("Playwright needs a full Chromium here")

@@ -21,8 +21,30 @@ import re
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
-GA4_PATH = re.compile(r"/g/collect")
-META_PATH = re.compile(r"facebook\.com/tr")
+GA4_PATH = re.compile(r"/g/collect$")
+
+
+def _is_meta(url: str) -> bool:
+    u = urlsplit(url)
+    return (u.hostname or "").endswith("facebook.com") and u.path.rstrip("/") == "/tr"
+
+
+def _number(v: str):
+    """epn.* values are numbers, but the page sends them, so anything can be in there."""
+    try:
+        return float(v)
+    except ValueError:
+        return v
+
+
+def check_config(config: dict) -> None:
+    """Fail before the browser starts: only web pages, never file:// or chrome:// addresses."""
+    if not config.get("steps"):
+        raise ValueError("the funnel config has no steps")
+    for s in config["steps"]:
+        u = urlsplit(s.get("url", ""))
+        if u.scheme not in ("http", "https") or not u.hostname:
+            raise ValueError(f"step {s.get('step')!r}: {s.get('url')!r} is not an http(s) address")
 
 
 def consent_from_gcs(gcs: str | None) -> str:
@@ -46,7 +68,7 @@ def parse_ga4(url: str, body: str = "") -> list:
             if k.startswith("ep."):
                 params[k[3:]] = v
             elif k.startswith("epn."):
-                params[k[4:]] = float(v)
+                params[k[4:]] = _number(v)
         hits.append({"en": fields["en"], "params": params, "consent": consent_from_gcs(fields.get("gcs")),
                      "tid": fields.get("tid")})
     return hits
@@ -65,6 +87,7 @@ def walk(config: dict, chrome: str | None = None, headless: bool = True) -> dict
 
     from .walker import find_chrome
 
+    check_config(config)
     steps = []
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=headless, executable_path=chrome or find_chrome())
@@ -72,9 +95,9 @@ def walk(config: dict, chrome: str | None = None, headless: bool = True) -> dict
         hits, pixel = [], []
 
         def on_request(req):
-            if GA4_PATH.search(req.url):
-                hits.extend(parse_ga4(req.url, req.post_data or ""))
-            elif META_PATH.search(req.url):
+            if GA4_PATH.search(urlsplit(req.url).path):
+                hits.extend(parse_ga4(req.url, (req.post_data_buffer or b"").decode("utf-8", "replace")))
+            elif _is_meta(req.url):
                 m = parse_meta(req.url)
                 if m:
                     pixel.append(m)

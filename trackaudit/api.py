@@ -1,33 +1,128 @@
-"""The service API (FastAPI). X-User stands in for your SSO.
+"""The service API (FastAPI).
 
-    pip install "fastapi<0.130" "uvicorn<0.40"
-    TRACKAUDIT_SERVICE=1 SHOP_BASE=https://your-shop.example/ TRACKAUDIT_DB=var/service.db uvicorn trackaudit.api:app --port 8000
+    TRACKAUDIT_SERVICE=1 SHOP_BASE=https://your-shop.example/ uvicorn trackaudit.api:app --port 8000
 
-    POST /api/audits/run {night}                 audit now (the nightly schedule calls the same job)
-    GET  /api/runs                               every audit with what is new, gone and the GTM versions between
-    GET  /api/tickets                            one per finding, with its history
-    POST /api/tickets/{fingerprint}/accept       accept a known problem {reason, until}
-    POST /api/recon/run {day}, GET /api/recon    orders against GA4 and Meta purchases
-    GET  /api/jobs, /api/errors, /api/audit, /api/logs, /api/health
-    POST /api/errors/{job}/retry|drop, PUT /api/settings/{key}, POST /api/worker/run
+Callers send `Authorization: Bearer <token>`. TALLY_TOKENS holds `user:sha256-of-token` pairs, so the
+tokens themselves are not in the environment (`python -m trackaudit token ines` makes one). Only for
+local use, TALLY_DEV_AUTH=1 accepts a plain X-User header instead.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
+import logging
 import os
+from typing import Optional
 
 try:
-    from fastapi import Body, FastAPI, Header, HTTPException
+    from fastapi import Depends, FastAPI, Header, HTTPException, Request
+    from fastapi.responses import JSONResponse
+    from pydantic import BaseModel, Field
 except ImportError:  # pragma: no cover
-    FastAPI = None
+    FastAPI, BaseModel = None, object
+
+    def Field(*a, **k):
+        return None
 
 from .platform.auth import Forbidden
+from .platform.store import Conflict
 from .service import Service
 
+log = logging.getLogger("trackaudit.api")
+MAX_BODY = 64 * 1024
+LABEL = r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$"
 
-def make_app(svc):
+
+class AuditIn(BaseModel):
+    night: str = Field(pattern=LABEL)
+    base: Optional[str] = Field(default=None, max_length=300)
+
+
+class AcceptIn(BaseModel):
+    reason: str = Field(max_length=500)
+    until: str = Field(max_length=10)
+
+
+class DayIn(BaseModel):
+    day: str = Field(pattern=LABEL)
+
+
+class SettingIn(BaseModel):
+    value: object = None
+
+
+class BodyLimit:
+    """Refuses a body over the limit while it is still arriving, whatever Content-Length says."""
+
+    def __init__(self, app, limit=MAX_BODY, larger=None):
+        self.app, self.limit, self.larger = app, limit, larger or {}
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        limit = self.larger.get(scope["path"], self.limit)
+        body, more = b"", True
+        while more:
+            m = await receive()
+            if m["type"] != "http.request":
+                return
+            body, more = body + m.get("body", b""), m.get("more_body", False)
+            if len(body) > limit:
+                return await JSONResponse({"detail": "Request body too large."}, 413)(scope, receive, send)
+        sent = False
+
+        async def replay():
+            nonlocal sent
+            if sent:
+                return await receive()
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await self.app(scope, replay, send)
+
+
+def parse_tokens(raw: str) -> dict:
+    """'ines:<sha256>,ravi:<sha256>' -> {sha256: user}"""
+    out = {}
+    for pair in filter(None, (p.strip() for p in raw.split(","))):
+        user, _, digest = pair.partition(":")
+        if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+            raise RuntimeError(f"TALLY_TOKENS: {user!r} needs a sha256 hex digest")
+        out[digest] = user
+    return out
+
+
+def make_app(svc, tokens=None, dev_auth=False):
     from .platform.logs import RECENT
 
-    app = FastAPI(title="Tally", version="2.0")
+    tokens = tokens or {}
+    app = FastAPI(title="Tally", version="3.0")
+    app.add_middleware(BodyLimit)
+
+    @app.middleware("http")
+    async def headers(request: Request, call_next):
+        r = await call_next(request)
+        r.headers.update({"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY", "Cache-Control": "no-store"})
+        if request.url.path not in ("/docs", "/redoc"):
+            r.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+        return r
+
+    @app.exception_handler(Exception)
+    async def crashed(request: Request, e: Exception):
+        log.error("request failed", exc_info=e, extra={"ctx": {"path": request.url.path}})
+        return JSONResponse({"detail": "Something went wrong."}, 500)
+
+    def who(authorization: str = Header(default=""), x_user: str = Header(default="")) -> str:
+        scheme, _, token = authorization.partition(" ")
+        if scheme.lower() == "bearer" and token:
+            digest, user = hashlib.sha256(token.strip().encode()).hexdigest(), None
+            for known, name in tokens.items():  # look at every token, so timing says nothing
+                if hmac.compare_digest(known, digest):
+                    user = name
+            if user:
+                return user
+        elif dev_auth and x_user:
+            return x_user
+        raise HTTPException(401, "Sign in.", headers={"WWW-Authenticate": "Bearer"})
 
     def guard(fn, *a):
         try:
@@ -36,96 +131,100 @@ def make_app(svc):
             raise HTTPException(403, str(e))
         except KeyError:
             raise HTTPException(404, "Not found.")
+        except Conflict:
+            raise HTTPException(409, "Someone changed this first. Load it again.")
         except ValueError as e:
             raise HTTPException(409, str(e))
 
-    def read(who):
-        guard(svc.roles.require, who, "read")
+    def reader(user: str = Depends(who)) -> str:
+        guard(svc.roles.require, user, "read")
+        return user
 
     @app.post("/api/audits/run", status_code=202)
-    def run(body: dict = Body(...), x_user: str = Header(...)):
-        return guard(svc.run_audit, x_user, body["night"], body.get("base"))
+    def run(body: AuditIn, user: str = Depends(who)):
+        return guard(svc.run_audit, user, body.night, body.base)
 
     @app.get("/api/runs")
-    def runs(x_user: str = Header(...)):
-        read(x_user)
-        return svc.s.list("run", limit=1000)
+    def runs(user: str = Depends(reader)):
+        return svc.s.list("run")
 
     @app.get("/api/tickets")
-    def tickets(x_user: str = Header(...)):
-        read(x_user)
-        return svc.s.list("ticket", limit=1000)
+    def tickets(user: str = Depends(reader)):
+        return svc.s.list("ticket")
 
     @app.post("/api/tickets/{fprint}/accept")
-    def accept(fprint: str, body: dict = Body(...), x_user: str = Header(...)):
-        guard(svc.accept, x_user, fprint, body.get("reason", ""), body.get("until"))
+    def accept(fprint: str, body: AcceptIn, user: str = Depends(who)):
+        guard(svc.accept, user, fprint, body.reason, body.until)
         return svc.s.get("ticket", fprint)
 
     @app.post("/api/recon/run", status_code=202)
-    def recon_run(body: dict = Body(...), x_user: str = Header(...)):
-        return guard(svc.run_recon, x_user, body["day"])
+    def recon_run(body: DayIn, user: str = Depends(who)):
+        return guard(svc.run_recon, user, body.day)
 
     @app.get("/api/recon")
-    def recon(x_user: str = Header(...)):
-        read(x_user)
-        return svc.s.list("recon", limit=1000)
+    def recon(user: str = Depends(reader)):
+        return svc.s.list("recon")
 
     @app.post("/api/worker/run")
-    def worker(x_user: str = Header(...)):
-        read(x_user)
+    def worker(user: str = Depends(who)):
+        guard(svc.roles.require, user, "worker.run")
         return svc.jobs.run_due()
 
     @app.get("/api/jobs")
-    def jobs(x_user: str = Header(...)):
-        read(x_user)
+    def jobs(user: str = Depends(reader)):
         return svc.jobs.list(limit=200)
 
     @app.get("/api/errors")
-    def errors(x_user: str = Header(...)):
-        read(x_user)
+    def errors(user: str = Depends(reader)):
         return svc.jobs.list("dead")
 
     @app.post("/api/errors/{job_id}/{what}")
-    def error_action(job_id: int, what: str, x_user: str = Header(...)):
+    def error_action(job_id: int, what: str, user: str = Depends(who)):
         if what not in ("retry", "drop"):
             raise HTTPException(404, "Use retry or drop.")
-        guard(svc.error_action, x_user, job_id, what)
+        guard(svc.error_action, user, job_id, what)
         return svc.jobs.get(job_id)
 
     @app.put("/api/settings/{k}")
-    def setting(k: str, body: dict = Body(...), x_user: str = Header(...)):
-        guard(svc.update_setting, x_user, k, body.get("value"))
+    def setting(k: str, body: SettingIn, user: str = Depends(who)):
+        guard(svc.update_setting, user, k, body.value)
         return {"key": k, "value": svc.s.setting(k)}
 
     @app.get("/api/audit")
-    def audit(x_user: str = Header(...)):
-        read(x_user)
+    def audit(user: str = Depends(reader)):
         return {"entries": svc.audit.entries(limit=200), "verify": svc.audit.verify()}
 
     @app.get("/api/logs")
-    def logs(x_user: str = Header(...)):
-        read(x_user)
+    def logs(user: str = Depends(reader)):
         return list(RECENT)
 
     @app.get("/api/health")
-    def health():
+    def health(user: str = Depends(reader)):
         return {"ok": True, "jobs": svc.jobs.counts(), "audit": svc.audit.verify(), "integrations": svc.integrations()}
+
+    @app.get("/healthz")
+    def alive():
+        return {"ok": True}
+
+    @app.get("/readyz")
+    def ready():
+        try:
+            svc.s.x("SELECT 1 FROM jobs LIMIT 1").fetchone()
+        except Exception:  # noqa: BLE001
+            raise HTTPException(503, "The database is not available.")
+        return {"ok": True}
 
     return app
 
 
-def _service():
-    from . import capi
-    from .platform.adapters import Mock
+def _app():
     from .platform.logs import setup
-    from .platform.store import Store
-    from .service import ENV
-    from .walker import capture
+    from .worker import build_service
     setup()
-    os.makedirs("var", exist_ok=True)
-    adapters = {k: Mock(k) for k in ENV}
-    adapters["Browser"] = Mock("Browser", {"capture": lambda base=None, **kw: capture(base or os.environ.get("SHOP_BASE"))})
-    return make_app(Service(capi.load_server(), Store(os.environ.get("TRACKAUDIT_DB", "var/service.db")), adapters))
+    tokens, dev = parse_tokens(os.environ.get("TALLY_TOKENS", "")), os.environ.get("TALLY_DEV_AUTH") == "1"
+    if not tokens and not dev:
+        raise RuntimeError("Set TALLY_TOKENS (python -m trackaudit token <user>), or TALLY_DEV_AUTH=1 on your own machine.")
+    return make_app(build_service(), tokens, dev)
 
 
-app = _service() if FastAPI and os.environ.get("TRACKAUDIT_SERVICE") == "1" else None
+app = _app() if FastAPI and os.environ.get("TRACKAUDIT_SERVICE") == "1" else None

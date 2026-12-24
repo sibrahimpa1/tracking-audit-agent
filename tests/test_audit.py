@@ -45,6 +45,8 @@ def fixed_capture():
     chk = steps["checkout"]["dataLayer"]
     for p in chk:
         p.pop("user_email", None)
+    for h in steps["checkout"]["hits"]:
+        h["params"].pop("user_email", None)
     chk.append({"event": "add_payment_info", "currency": "EUR", "value": 49.9,
                 "items": [{"item_id": "SKU-APR-01", "item_name": "Linen apron", "price": 49.9, "quantity": 1}]})
     pur = steps["purchase"]["dataLayer"]

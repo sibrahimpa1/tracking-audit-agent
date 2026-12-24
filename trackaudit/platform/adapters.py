@@ -20,8 +20,8 @@ class Adapter:
 class Mock(Adapter):
     """Records every call. fail_next(n, error) makes the next n calls raise, for retry drills."""
 
-    def __init__(self, name, responses=None):
-        self.name, self.calls, self.responses, self._fail = name, [], responses or {}, []
+    def __init__(self, name, responses=None, mode="mock"):
+        self.name, self.calls, self.responses, self._fail, self.mode = name, [], responses or {}, [], mode
 
     def fail_next(self, n=1, error=ConnectionError("upstream timeout")):
         self._fail += [error] * n
@@ -34,7 +34,20 @@ class Mock(Adapter):
         return r(**kw) if callable(r) else (r if r is not None else {"ok": True, "op": op})
 
     def status(self):
-        return {"name": self.name, "mode": "mock", "configured": True, "calls": len(self.calls)}
+        return {"name": self.name, "mode": self.mode, "configured": True, "calls": len(self.calls)}
+
+
+class Off(Adapter):
+    """An integration nobody connected. Calls return None and the caller decides what that means."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def call(self, op, **kw):
+        return None
+
+    def status(self):
+        return {"name": self.name, "mode": "off", "configured": False, "calls": 0}
 
 
 class Live(Adapter):
