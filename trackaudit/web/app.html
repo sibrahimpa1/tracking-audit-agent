@@ -6,12 +6,14 @@
 <style>/*CSS*/</style></head><body>
 <a class="skip" href="#app">Skip to content</a>
 <header class="top">
-<a class="brand" href="#session"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 4v16M9.5 4v16M14 4v16M18.5 4v16"/><path class="slash" d="M2 16.5 22 7.5"/></svg>Tally</a>
-<nav id="nav" aria-label="Main"></nav>
-<div class="tools"><details class="menu"><summary>Demo data</summary><div><p>Fernhill Goods is a made-up shop.</p><a href="shop/index.html">Shop before the fixes</a><a href="shop-fixed/index.html">Shop after the fixes</a><a href="https://github.com/sibrahimpa1/tracking-audit-agent">Source on GitHub</a></div></details>
-<button id="theme" class="icon" type="button" aria-label="Switch theme"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg></button></div>
+<a class="brand" href="#session" aria-label="Tally"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M5 4v16M9.5 4v16M14 4v16M18.5 4v16"/><path class="slash" d="M2 16.5 22 7.5"/></svg>Tally</a>
+<div id="tape" class="tape" role="group" aria-label="Week"></div>
 </header>
 <main id="app" tabindex="-1"></main>
+<footer class="dock">
+<nav id="nav" aria-label="Main"></nav>
+<details class="menu"><summary><span class="full">Demo data</span><span class="brief">Demo</span></summary><div><p>Fernhill Goods is a made-up shop.</p><a href="shop/index.html">Shop before the fixes</a><a href="shop-fixed/index.html">Shop after the fixes</a><a href="https://github.com/sibrahimpa1/tracking-audit-agent">Source on GitHub</a><button id="theme" type="button">Switch theme</button></div></details>
+</footer>
 <div id="say" role="status" aria-live="polite"></div>
 <noscript><p class="empty">Tally needs JavaScript.</p></noscript>
 <script id="data" type="application/json">/*DATA*/</script>

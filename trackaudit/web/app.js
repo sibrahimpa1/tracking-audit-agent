@@ -1,7 +1,7 @@
 (function () {
   "use strict";
   const T = globalThis.Tally, D = JSON.parse(document.getElementById("data").textContent);
-  const app = document.getElementById("app");
+  const app = document.getElementById("app"), tapeEl = document.getElementById("tape");
 
   /* ---------------------------------------------------------------- small tools */
   class Safe { constructor(s) { this.s = s; } toString() { return this.s; } }
@@ -132,7 +132,16 @@
   const issues = () => model().found;
 
   /* ---------------------------------------------------------------- session */
-  const nightSelect = () => html`<label>Audit <select data-on="night">${D.nights.map((n, i) => html`<option value="${i}" ${i === S.night ? "selected" : ""}>${n.night}, GTM ${n.version}, health ${n.health}</option>`)}</select></label>`;
+  /* the week: health as a trace and GTM releases as flags. On Revenue it picks days, elsewhere it picks the audit */
+  const FIRST = 2, WEEK = 168, along = h => (100 * Math.max(0, Math.min(h - FIRST, WEEK)) / WEEK).toFixed(2) + "%";
+  function tape() {
+    const rev = view === "revenue", per = D.days.map((d, i) => books(D.orders.filter(o => dayOf(o) === i))), gap = b => Math.round(100 * (b.reported / b.net - 1)), step = v => v.map((y, i) => `${i ? "L" : "M"}${i * 100} ${y.toFixed(1)}H${(i + 1) * 100}`).join("");
+    const line = rev ? step(per.map(b => 16 - 18 * (b.reported / b.net - 1))) : step(D.nights.map(n => 30 - 0.3 * n.health));
+    return html`${D.nights.map((n, i) => { const g = gap(per[i]), [d, num] = n.night.split(" "), on = rev ? S.days[i] : i === (view === "container" ? D.nights.findIndex(x => x.version === base()) : S.night);
+      return html`<button type="button" class="n" data-act="${rev ? "day" : "openNight"}" data-v="${i}" data-k="tape-${i}" aria-pressed="${String(on && view !== "monitor" && view !== "settings")}" aria-label="${n.night}, ${rev ? `difference ${g}%` : `health ${n.health}`}"><span>${d}<i style="font-style:normal"> ${num}</i></span><b class="${rev ? Math.abs(g) > 15 ? "bad" : "" : n.cause ? "bad" : ""}">${rev ? (g > 0 ? "+" : g < 0 ? "−" : "") + Math.abs(g) + "%" : n.health}</b></button>`; })}
+      <svg viewBox="0 0 700 30" preserveAspectRatio="none" aria-hidden="true">${rev ? html`<path class="shop" d="M0 16H700"/>` : ""}<path d="${line}"/></svg>
+      ${D.releases.map(r => html`<button type="button" class="flag ${D.nights.some(n => n.cause === r.version) ? "bad" : ""}" style="left:${along(r.at)}" data-act="ticket" data-v="gtm:${r.version}" data-k="flag-${r.version}" aria-label="GTM ${r.version}, ${r.name}">${r.version}</button>`)}`;
+  }
   const visitorSelects = () => { const [r, c] = S.visitor.split("/"); return html`<label>Visitor <select data-on="region" aria-label="Region">${Object.keys(D.mix).map(k => html`<option value="${k}" ${k === r ? "selected" : ""}>${D.regions[k]}</option>`)}</select></label>
     <select data-on="choice" aria-label="Consent choice">${Object.keys(D.mix[r]).map(k => html`<option value="${k}" ${k === c ? "selected" : ""}>${D.choices[k]}</option>`)}</select>`; };
   const seg = (key, now, items, label) => html`<div class="seg" role="group" aria-label="${label}">${items.map(([v, l]) => html`<button type="button" data-act="${key}" data-v="${v}" aria-pressed="${String(v === now)}" data-k="${key}-${v}">${l}</button>`)}</div>`;
@@ -146,12 +155,12 @@
     rows = rows.filter((r, i) => r.kind !== "step" || (rows[i + 1] && rows[i + 1].kind !== "step"));
     if (!S.pick || !(m.rows.some(r => r.id === S.pick) || m.found.some(f => "issue:" + f.key === S.pick))) S.pick = (m.found.find(f => f.row) || {}).row || (m.rows[1] || {}).id;
     const body = S.list === "issues" ? issueTable(m.found) : eventTable(rows, m.total);
-    return html`<h1 class="skip">Session</h1><div class="bar">${nightSelect()}${visitorSelects()}
+    return html`<h1 class="skip">Session</h1><div class="bar">${visitorSelects()}
       <span class="push"></span>${seg("list", S.list, [["events", "Events"], ["issues", `Issues ${m.found.length}`]], "Show")}
       ${S.list === "events" ? html`${seg("channel", S.channel, [["all", "All"], ["push", "Data layer"], ["ga4", "GA4"], ["meta", "Meta"]], "Channel")}
       <input type="search" data-on="q" data-k="q" value="${S.q}" placeholder="Event or value" aria-label="Search events" size="14">` : html`<button type="button" class="btn" data-act="copyIssues">Copy as Markdown</button>`}</div>
       <div class="facts"><span>Health <b>${T.health(counts)}</b></span>${SEV.filter(s => counts[s]).map(s => html`<span>${sev(s)} <b>${counts[s]}</b></span>`)}<span>GA4 hits <b>${hits}</b></span><span>Meta events <b>${px}</b></span><span>${(m.total / 1000).toFixed(1)} s over ${many(m.cap.steps.length, "page")}</span></div>
-      <div class="split sheet ${S.open ? "open" : ""}"><div class="pane" data-scroll="list">${body}</div><aside class="side" data-scroll="side" aria-label="Details">${inspector(m)}</aside></div>`;
+      <div class="split sheet drawer ${S.open ? "open" : ""}"><div class="pane" data-scroll="list">${body}</div><aside class="side" data-scroll="side" aria-label="Details">${inspector(m)}</aside></div>`;
   }
   function eventTable(rows, total) {
     const ticks = []; for (let t = 0; t < total; t += 500) ticks.push(t);
@@ -183,10 +192,10 @@
   function inspector(m) {
     const r = m.rows.find(x => x.id === S.pick), lone = m.found.find(f => "issue:" + f.key === S.pick), found = r ? r.found || [] : lone ? [lone] : [];
     const close = html`<button type="button" class="icon closer" data-act="close" aria-label="Close details"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.6"/></svg></button>`;
-    if (!r) return html`<header><h1>${lone ? cap1(lone.title) : "Nothing selected"}</h1>${close}</header>${found.map(finding)}`;
+    if (!r) return html`<div class="trio"><div><header><h1>${lone ? lone.event : "Nothing selected"}</h1>${close}</header>${found.map(finding)}</div></div>`;
     const s = m.cap.steps.find(x => x.step === r.step);
-    return html`<header><h1 class="mono">${r.name}</h1>${close}</header><div class="meta-line">${r.kind === "none" ? "Planned event" : VENDOR[r.kind]} on ${r.step}${r.kind === "none" ? "" : `, ${Math.round(r.at - r.from)} ms`}</div>
-      ${found.map(finding)}${r.kind === "none" ? "" : payload(r)}${trace(r, s, m)}`;
+    return html`<div class="trio"><div><header><h1 class="mono">${r.name}</h1>${close}</header><div class="meta-line">${r.kind === "none" ? "Planned event" : VENDOR[r.kind]} on ${r.step}${r.kind === "none" ? "" : `, ${Math.round(r.at - r.from)} ms`}</div>
+      ${found.map(finding)}</div><div>${r.kind === "none" ? html`<p class="muted">Nothing was sent.</p>` : payload(r)}</div><div>${trace(r, s, m)}</div></div>`;
   }
   /* a recorded explanation holds only for the fix it was written about */
   const wordsFor = (key, fix) => { const x = D.explanations[key]; return x && x.fix === fix ? x : {}; };
@@ -232,7 +241,7 @@
   /* ---------------------------------------------------------------- consent */
   function strokes(cap, vendor, policy) {
     const need = vendor === "ga4" ? "analytics_storage" : "ad_storage", out = [];
-    cap.steps.forEach((s, n) => {
+    cap.steps.forEach(s => {
       const answers = [{}]; let now = {};
       s.dataLayer.forEach(p => { if (/^consent_/.test(p.event || "") && p.consent) now = Object.assign({}, now, p.consent); answers.push(now); });
       const ok = i => T.allowed(policy, vendor, answers[i + 1], cap.gpc), sent = vendor === "ga4" ? s.hits.map(h => [h.en, h.push]) : s.pixel.map(x => [x.event_name, x.push]), names = new Set(sent.map(x => x[0])), seen = new Set();
@@ -241,7 +250,6 @@
         const lost = s.blocked.some(x => x.vendor === vendor && x.event === b.event && ok(x.push));
         all.push({ i: b.push, e: b.event, k: lost ? "lost" : "held" });
       });
-      if (n && all.length) out.push({ k: "gap" });
       all.sort((a, b) => a.i - b.i).forEach(x => out.push({ k: x.k, step: s.step, event: x.e, need }));
     });
     return out;
@@ -253,14 +261,15 @@
     const seen = c => Math.round(100 * every.filter(x => T.simulate(c, D.sessions[n.shop][x.v]).steps.some(s => s.hits.some(h => h.en === "purchase"))).reduce((a, x) => a + x.share, 0));
     if (!S.cell) { const w = every.find(x => has(x, "leak")) || every.find(x => has(x, "lost")) || every[0]; S.cell = w.v + "|" + (w.meta.some(s => s.k === "leak") ? "meta" : "ga4"); }
     const [cv, cw] = S.cell.split("|"), cur = every.find(x => x.v === cv);
+    const pages = session().steps.map(s => s.step), head = l => html`<b>${l}</b><div class="hd"><div class="pg">${pages.map(p => html`<span>${{ home: "Home", product: "Item", cart: "Cart", checkout: "Pay", purchase: "Done" }[p] || p}</span>`)}</div><span class="res"></span></div>`;
     const cell = (x, w) => { const l = x[w].filter(s => s.k === "leak").length, o = x[w].filter(s => s.k === "lost").length; return html`<button type="button" class="cell" data-act="cell" data-v="${x.v}|${w}" data-k="cell-${x.v}-${w}" aria-pressed="${String(S.cell === x.v + "|" + w)}" aria-label="${D.choices[x.v.split("/")[1]]}, ${VENDOR[w]}">
-      <span class="strokes" aria-hidden="true">${x[w].map(s => html`<b class="${s.k}"></b>`)}</span><span class="nowrap">${l ? html`<span class="crit">${many(l, "leak")}</span>` : ""}${l && o ? ", " : ""}${o ? `${o} lost` : ""}${!l && !o ? html`<span class="muted">OK</span>` : ""}</span></button>`; };
-    return html`<h1 class="skip">Consent</h1><div class="bar">${nightSelect()}<span class="push"></span><a class="btn main" href="#container?base=${n.version}&edits=${encodeURIComponent(JSON.stringify(recover(n.version)))}">Preview regional defaults</a></div>
+      <span class="pg ${w}-c" aria-hidden="true">${pages.map(p => html`<span>${x[w].filter(s => s.step === p).map(s => html`<b class="q ${s.k}"></b>`)}</span>`)}</span><span class="res">${l ? html`<span class="crit">${many(l, "leak")}</span>` : ""}${l && o ? ", " : ""}${o ? `${o} lost` : ""}${!l && !o ? html`<span class="muted">OK</span>` : ""}</span></button>`; };
+    return html`<h1 class="skip">Consent</h1><div class="bar"><span>GTM ${n.version}, ${n.night}</span><span class="push"></span><a class="btn main" href="#container?base=${n.version}&edits=${encodeURIComponent(JSON.stringify(recover(n.version)))}">Preview regional defaults</a></div>
       <div class="facts"><span class="${share("leak") ? "alarm" : ""}">Buyers with a leak <b>${Math.round(100 * share("leak"))}%</b></span><span>Buyers with lost events <b>${Math.round(100 * share("lost"))}%</b></span><span>Orders GA4 sees <b>${seen(D.containers[n.version])}%</b>, with regional defaults <b>${seen(T.apply(D.containers[n.version], recover(n.version)))}%</b></span></div>
-      <div class="split sheet ${S.open ? "open" : ""}"><div class="pane" data-scroll="list"><table class="matrix stick"><thead><tr><th>Visitor</th><th class="num">Buyers</th><th>GA4</th><th>Meta</th></tr></thead><tbody>
+      <div class="split sheet ${S.open ? "open" : ""}"><div class="pane" data-scroll="list"><table class="matrix stick"><thead><tr><th>Visitor</th><th class="num hide-s">Buyers</th><th style="width:38%">${head("GA4")}</th><th style="width:38%">${head("Meta")}</th></tr></thead><tbody>
       ${Object.keys(D.regions).map(r => html`<tr class="region"><td colspan="4">${D.regions[r]}<label>Rule <select data-on="policy" data-r="${r}" data-k="pol-${r}">${[["opt-in", "Opt-in"], ["opt-out", "Opt-out"], ["notice", "Notice only"]].map(([v, l]) => html`<option value="${v}" ${S.policy[r] === v ? "selected" : ""}>${l}</option>`)}</select></label></td></tr>
-        ${every.filter(x => x.v.startsWith(r + "/")).map(x => html`<tr><td>${D.choices[x.v.split("/")[1]]}</td><td class="num">${(100 * x.share).toFixed(1)}%</td><td>${cell(x, "ga4")}</td><td>${cell(x, "meta")}</td></tr>`)}`)}</tbody></table>
-      <div class="key">${Object.keys(WORD).map(k => html`<span><span class="strokes"><b class="${k}"></b></span>${WORD[k]}</span>`)}</div></div>
+        ${every.filter(x => x.v.startsWith(r + "/")).map(x => html`<tr><td>${D.choices[x.v.split("/")[1]]}</td><td class="num hide-s">${(100 * x.share).toFixed(1)}%</td><td>${cell(x, "ga4")}</td><td>${cell(x, "meta")}</td></tr>`)}`)}</tbody></table>
+      <div class="key">${Object.keys(WORD).map(k => html`<span><b class="q ${k}"></b>${WORD[k]}</span>`)}</div></div>
       <aside class="side" aria-label="Details"><header><h1>${D.choices[cv.split("/")[1]]}, ${VENDOR[cw]}</h1><button type="button" class="icon closer" data-act="close" aria-label="Close details">✕</button></header><div class="meta-line">${D.regions[cv.split("/")[0]]}</div>
       <p><a class="btn small" href="#session?night=${S.night}&visitor=${cv}">Open session</a></p>
       ${["leak", "lost", "sent", "held"].map(k => { const l = cur[cw].filter(s => s.k === k); return l.length ? html`<h3 class="${k === "leak" ? "crit" : ""}">${WORD[k]} (${l.length})</h3><ul class="list">${l.map(s => html`<li><code>${s.event}</code> <span class="muted">${s.step}</span></li>`)}</ul>` : ""; })}</aside></div>`;
@@ -340,7 +349,7 @@
   function filtered() { const c = col(), q = S.oq.trim().toLowerCase(); return picked().filter(o => (!S.cause || own(o[c + 1], S.cause)) && (!q || o[0].toLowerCase().includes(q))); }
   function clock(min) { return `${D.days[Math.floor(min / 1440)].slice(0, 3)} ${String(Math.floor(min % 1440 / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`; }
   function revenueView() {
-    const b = books(picked()), name = VENDOR[S.tool], c = col(), per = D.days.map((d, i) => books(D.orders.filter(o => dayOf(o) === i))), top = Math.max(...per.flatMap(x => [x.net, x.reported])), list = filtered();
+    const b = books(picked()), name = VENDOR[S.tool], c = col(), list = filtered();
     let run = b.net; const steps = b.causes.map(x => { const a = run; run += x.cents; return Object.assign({ a, b: run }, x); }), max = Math.max(b.net, b.reported, ...steps.map(x => x.a)) || 1, X = v => (400 * v / max).toFixed(1);
     const bar = (a, z, f) => html`<svg viewBox="0 0 400 14" preserveAspectRatio="none" aria-hidden="true"><rect x="${X(Math.min(a, z))}" width="${Math.max(1.5, X(Math.abs(z - a)))}" y="1" height="12" fill="${f}"/></svg>`;
     const gap = b.net ? Math.round(100 * (b.reported / b.net - 1)) : 0, dup = list.some(o => o[10].length);
@@ -348,7 +357,6 @@
       return html`<a href="${l[1] || "#container?base=43&edits=" + encodeURIComponent(JSON.stringify(recover(43)))}">${l[0]}</a>`; };
     return html`<h1 class="skip">Revenue</h1><div class="bar">${seg("tool", S.tool, [["ga4", "GA4"], ["meta", "Meta"]], "Compare with")}<span class="push"></span>
       ${S.tool === "ga4" ? html`<button type="button" class="btn" data-act="refunds" ${dup ? "" : "disabled"} title="GA4 Measurement Protocol events that take the duplicates out">Refund duplicates (${list.reduce((a, o) => a + o[10].length, 0)})</button>` : ""}<button type="button" class="btn" data-act="csv">Export CSV</button></div>
-      <div class="days">${D.days.map((d, i) => html`<button type="button" class="day" data-act="day" data-v="${i}" data-k="day-${i}" aria-pressed="${String(S.days[i])}">${d.split(" ").slice(0, 2).join(" ")}<svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><rect y="2" height="10" width="${100 * per[i].net / top}" fill="var(--line2)"/><rect y="15" height="10" width="${100 * per[i].reported / top}" fill="var(--${S.tool})"/></svg><b class="${per[i].reported > per[i].net * 1.15 ? "crit" : ""}">${per[i].reported >= per[i].net ? "+" : "−"}${Math.abs(Math.round(100 * (per[i].reported / per[i].net - 1)))}%</b></button>`)}</div>
       <div class="pane" style="flex:none"><table class="bridge"><thead><tr><th>${name} against ${many(picked().length, "order")}</th><th class="num">Orders</th><th class="num">Amount</th><th class="b"></th><th class="hide-s">Fix</th></tr></thead><tbody>
       <tr class="total"><td>Shop, after refunds</td><td class="num">${picked().filter(o => !o[5]).length.toLocaleString("en-GB")}</td><td class="num">${euro(b.net)}</td><td class="b">${bar(0, b.net, "var(--line2)")}</td><td class="hide-s"></td></tr>
       ${steps.map(x => html`<tr class="pick ${S.cause === x.k ? "on" : ""}" data-act="cause" data-v="${x.k}"><td><button type="button" class="link" data-k="cause-${x.k}" aria-pressed="${String(S.cause === x.k)}">${LABEL[S.tool][x.k]}</button></td><td class="num">${x.orders}</td><td class="num">${signed(x.cents)}</td><td class="b">${bar(x.a, x.b, x.cents > 0 ? "var(--crit)" : "var(--push)")}</td><td class="hide-s">${link(x.k)}</td></tr>`)}
@@ -361,9 +369,8 @@
   const csvCell = v => { let s = String(v); if (/^[=+@\t\r]/.test(s) || (/^-/.test(s) && !/^-\d+(\.\d+)?$/.test(s))) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
 
   /* ---------------------------------------------------------------- monitor */
-  const FIRST = 2, WEEK = 168; /* the lane runs from the first audit to a week later */
   function monitorView() {
-    const at = h => (100 * Math.max(0, Math.min(h - FIRST, WEEK)) / WEEK).toFixed(2) + "%", bad = v => D.nights.some(n => n.cause === v), spans = t => {
+    const at = along, bad = v => D.nights.some(n => n.cause === v), spans = t => {
       const out = []; let open = null;
       t.history.forEach(h => { if (/^(opened|reopened)/.test(h.what)) open = { from: h.at, k: t.severity }; else if (/^risk accepted/.test(h.what)) { out.push(Object.assign(open, { to: h.at })); open = { from: h.at, k: "accepted" }; } else if (/^closed/.test(h.what) && open) { out.push(Object.assign(open, { to: h.at })); open = null; } });
       if (open) out.push(Object.assign(open, { to: FIRST + WEEK }));
@@ -374,8 +381,7 @@
     const cur = tickets.find(t => t.fp === S.ticket), n = k => D.tickets.filter(t => t.status === k).length, rel = S.ticket && S.ticket.startsWith("gtm:") ? D.releases.find(r => "gtm:" + r.version === S.ticket) : null;
     const lane = t => html`<div class="gl">${D.nights.map(x => html`<u style="left:${at(x.at)}"></u>`)}${D.releases.map(r => html`<span class="rel ${bad(r.version) ? "bad" : ""}" style="left:${at(r.at)}"></span>`)}${spans(t).map(s => html`<s class="${s.k}" style="left:${at(s.from)};width:${(100 * (s.to - s.from) / WEEK).toFixed(2)}%"></s>`)}</div>`;
     return html`<h1 class="skip">Monitor</h1><div class="facts"><span>Open <b>${n("open")}</b></span><span>Accepted <b>${n("accepted")}</b></span><span>Closed <b>${n("closed")}</b></span><span>Regressions <b>${D.nights.filter(x => x.cause).length}</b></span></div>
-      <div class="split"><div class="pane" data-scroll="list"><table class="gantt"><thead><tr><th class="g-t">Ticket</th><th class="g" style="padding:0"><div class="rels">${D.releases.map(r => html`<button type="button" class="${bad(r.version) ? "bad" : ""}" style="left:${at(r.at)}" data-act="ticket" data-v="gtm:${r.version}" data-k="rel-${r.version}" aria-label="GTM ${r.version}"><span class="wide">GTM </span>${r.version}</button>`)}</div></th></tr>
-      <tr><td class="g-t muted">Health</td><td class="g"><div class="nights">${D.nights.map((x, i) => html`<button type="button" data-act="openNight" data-v="${i}" data-k="n-${i}" aria-label="${x.night}, health ${x.health}"><b class="${x.new.length && x.previous ? "crit" : ""}">${x.health}</b>${x.night.split(" ")[0]}<span class="n"> ${x.night.split(" ")[1]}</span></button>`)}</div></td></tr></thead><tbody>
+      <div class="split"><div class="pane" data-scroll="list"><table class="gantt"><thead><tr><th class="g-t">Ticket</th><th class="g" style="padding:0"><div class="nights">${D.nights.map(x => html`<span>${x.night.split(" ")[0]}<i style="font-style:normal"> ${x.night.split(" ")[1]}</i></span>`)}</div></th></tr></thead><tbody>
       ${tickets.map(t => html`<tr class="ev ${t.fp === S.ticket ? "on" : ""}" data-act="ticket" data-v="${t.fp}"><td class="t"><button type="button" class="link" data-k="t-${t.fp}">${cap1(t.title)}</button></td><td class="g">${lane(t)}</td></tr>`)}</tbody></table>
       <div class="key"><span>${sev("critical")}</span><span>${sev("high")}</span><span>${sev("medium")}</span><span><span class="gl" style="width:22px;height:14px"><s class="accepted" style="top:1px;width:22px"></s></span>Accepted</span></div></div>
       <aside class="side" aria-label="Details">${rel ? releaseSide(rel) : ticketSide(cur)}</aside></div>`;
@@ -415,11 +421,12 @@
     const a = document.activeElement, key = a && a.dataset ? a.dataset.k : null, sel = a && a.type === "search" ? a.selectionStart : null, scroll = {};
     app.querySelectorAll("[data-scroll]").forEach(e => { scroll[e.dataset.scroll] = e.scrollTop; });
     app.innerHTML = put(DRAW[view]());
+    tapeEl.innerHTML = put(tape());
     app.querySelectorAll("[data-scroll]").forEach(e => { if (render.view === view && scroll[e.dataset.scroll] && !(e.dataset.scroll === "side" && render.pick !== S.pick)) e.scrollTop = scroll[e.dataset.scroll]; });
     render.view = view; render.pick = S.pick;
     document.getElementById("nav").innerHTML = put(VIEWS.map(v => html`<a href="#${v}" ${v === view ? html`aria-current="page"` : ""}>${NAMES[v]}</a>`));
     document.title = `${NAMES[view]} · Tally`;
-    if (key) { const e = [...app.querySelectorAll("[data-k]")].find(x => x.dataset.k === key); if (e) { e.focus({ preventScroll: true }); if (sel !== null) e.setSelectionRange(sel, sel); } }
+    if (key) { const e = [...document.querySelectorAll("[data-k]")].find(x => x.dataset.k === key); if (e) { e.focus({ preventScroll: true }); if (sel !== null) e.setSelectionRange(sel, sel); } }
     write();
   }
   const ACT = {
@@ -436,10 +443,13 @@
     cause: v => { S.cause = S.cause === v ? null : v; S.shown = 50; }, more: () => { S.shown += 200; },
     csv: () => { const c = col(); save("orders.csv", [["order", "time", "region", "consent", "value", "refunded", "counted", "difference", "causes"], ...filtered().map(o => [o[0], clock(o[1]), D.regions[Object.keys(D.regions)[o[3]]], D.choices[o[4]], (o[2] / 100).toFixed(2), o[5] ? "yes" : "no", o[c], (Object.values(o[c + 1]).reduce((a, x) => a + x, 0) / 100).toFixed(2), Object.keys(o[c + 1]).join(" + ")])].map(r => r.map(csvCell).join(",")).join("\n") + "\n", "text/csv"); return false; },
     refunds: () => { save("refunds.ndjson", filtered().flatMap(o => o[10].map(tx => JSON.stringify({ client_id: o[11], events: [{ name: "refund", params: { transaction_id: tx, currency: D.plan.currency, value: o[2] / 100 } }] }) + "\n")).join(""), "application/x-ndjson"); return false; },
-    ticket: v => { S.ticket = v; if (view !== "monitor") location.hash = "#monitor"; }, openNight: v => { S.night = Number(v); S.pick = null; location.hash = "#session?night=" + v; return false; }
+    ticket: v => { S.ticket = v; if (view !== "monitor") location.hash = "#monitor"; }, openNight: v => {
+      S.night = Number(v); S.pick = S.cell = null; S.base = D.nights[v].version; S.from = S.file = null; S.edits = []; S.redo = [];
+      if (view === "monitor" || view === "settings") { location.hash = "#session?night=" + v; return false; }
+    }
   };
   const ON = {
-    night: e => { S.night = Number(e.value); S.pick = S.cell = null; S.base = S.from = null; S.edits = []; }, region: e => { const c = S.visitor.split("/")[1]; S.visitor = `${e.value}/${own(D.mix[e.value], c) ? c : "accept"}`; S.pick = null; }, choice: e => { S.visitor = S.visitor.split("/")[0] + "/" + e.value; S.pick = null; },
+    region: e => { const c = S.visitor.split("/")[1]; S.visitor = `${e.value}/${own(D.mix[e.value], c) ? c : "accept"}`; S.pick = null; }, choice: e => { S.visitor = S.visitor.split("/")[0] + "/" + e.value; S.pick = null; },
     policy: e => { S.policy[e.dataset.r] = e.value; }, base: e => { S.base = Number(e.value); if (S.from === S.base) S.from = null; S.edits = []; S.redo = []; }, from: e => { S.file = e.value === "file" ? S.file : null; S.from = Number(e.value) || null; S.edits = []; S.redo = []; },
     listen: e => edit([{ do: "listen", trigger: e.dataset.t, event: e.value }]), gpc: e => edit([{ do: "gpc", on: e.checked }]),
     default: e => { const d = Object.assign({}, T.defaults(T.apply(start(), S.edits).containerVersion, e.dataset.r, false), { [e.dataset.s]: e.value }); edit([Object.assign({ do: "default", region: e.dataset.r }, d)]); },
@@ -459,7 +469,7 @@
     const menu = document.querySelector(".menu[open]");
     if (menu && !menu.contains(ev.target)) menu.open = false;
     const el = ev.target.closest("[data-act]");
-    if (!el || !app.contains(el) || el.disabled || (ev.target.closest("a") && !ev.target.closest("a[data-act]"))) return;
+    if (!el || !(app.contains(el) || tapeEl.contains(el)) || el.disabled || (ev.target.closest("a") && !ev.target.closest("a[data-act]"))) return;
     if (el.dataset.act === "open") return;
     if (el.tagName === "A") ev.preventDefault();
     if (ACT[el.dataset.act](el.dataset.v) !== false) render();
@@ -484,8 +494,7 @@
     else if (view === "container" && (ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "z") { const k = ev.shiftKey ? "redo" : "undo"; if (S[ev.shiftKey ? "redo" : "edits"].length) { ev.preventDefault(); ACT[k](); render(); } }
   });
   const store = { get: () => { try { return localStorage.getItem("ta-theme"); } catch (e) { return null; } }, set: v => { try { localStorage.setItem("ta-theme", v); } catch (e) { /* private mode */ } } };
-  const dark = matchMedia("(prefers-color-scheme: dark)"), paint = () => { document.documentElement.dataset.theme = store.get() || (dark.matches ? "dark" : "light"); };
-  dark.addEventListener("change", paint);
+  const paint = () => { document.documentElement.dataset.theme = store.get() || "dark"; };
   document.getElementById("theme").addEventListener("click", () => { store.set(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); paint(); });
   addEventListener("hashchange", () => { S.open = false; read(); render(); if (location.hash !== "#app") scrollTo(0, 0); reveal(); });
   /* a linked issue starts in view */

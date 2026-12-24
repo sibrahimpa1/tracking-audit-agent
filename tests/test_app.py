@@ -159,5 +159,5 @@ def test_revenue_and_monitor_flows(tmp_path, data):
         page.click("[data-act=day][data-v='2']")
         assert "No orders match" in page.inner_text("#app")
         go(page, "monitor", ".gantt")
-        page.click("[data-k=rel-42]")
+        page.click("[data-k=flag-42]")
         assert "agency copy" in page.inner_text(".side") and "Fri 4 Dec" in page.inner_text(".side")
