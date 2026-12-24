@@ -1,10 +1,17 @@
 {
  "site": "Fernhill Goods (synthetic demo shop)",
+ "region": "EEA",
+ "choice": "accept",
+ "gpc": false,
  "steps": [
   {
    "step": "home",
    "page": "index.html",
+   "title": "Fernhill Goods: Shop",
    "dataLayer": [
+    {
+     "event": "gtm.js"
+    },
     {
      "event": "page_view",
      "page_title": "Shop"
@@ -43,21 +50,34 @@
      }
     }
    ],
+   "times": [
+    16,
+    16,
+    16,
+    16,
+    377
+   ],
+   "calls": [],
    "hits": [
     {
      "en": "page_view",
      "params": {
-      "page_title": "Shop"
+      "page_title": "Fernhill Goods: Shop"
      },
      "consent": "denied",
-     "page": "index.html"
+     "page": "index.html",
+     "push": 0,
+     "tag": "Google tag - G-DEMO000000",
+     "t": 16
     }
    ],
-   "pixel": []
+   "pixel": [],
+   "end": 497
   },
   {
    "step": "product",
    "page": "product.html",
+   "title": "Fernhill Goods: Linen apron",
    "dataLayer": [
     {
      "event": "consent_update",
@@ -65,6 +85,9 @@
       "analytics_storage": "granted",
       "ad_storage": "granted"
      }
+    },
+    {
+     "event": "gtm.js"
     },
     {
      "event": "page_view",
@@ -103,14 +126,54 @@
      ]
     }
    ],
+   "times": [
+    17,
+    17,
+    17,
+    17,
+    17,
+    375,
+    375
+   ],
+   "calls": [
+    {
+     "event_name": "ViewContent",
+     "event_id": "vc-SKU-APR-01",
+     "params": {
+      "content_ids": [
+       "SKU-APR-01"
+      ],
+      "value": 49.9,
+      "currency": "EUR"
+     },
+     "at": 5,
+     "t": 17
+    },
+    {
+     "event_name": "AddToCart",
+     "event_id": null,
+     "params": {
+      "content_ids": [
+       "SKU-APR-01"
+      ],
+      "value": 49.9,
+      "currency": "EUR"
+     },
+     "at": 7,
+     "t": 375
+    }
+   ],
    "hits": [
     {
      "en": "page_view",
      "params": {
-      "page_title": "Linen apron"
+      "page_title": "Fernhill Goods: Linen apron"
      },
      "consent": "granted",
-     "page": "product.html"
+     "page": "product.html",
+     "push": 1,
+     "tag": "Google tag - G-DEMO000000",
+     "t": 17
     },
     {
      "en": "view_item",
@@ -127,24 +190,10 @@
       ]
      },
      "consent": "granted",
-     "page": "product.html"
-    },
-    {
-     "en": "addToCart",
-     "params": {
-      "currency": "EUR",
-      "value": 49.9,
-      "items": [
-       {
-        "item_id": "SKU-APR-01",
-        "item_name": "Linen apron",
-        "price": 49.9,
-        "quantity": 1
-       }
-      ]
-     },
-     "consent": "granted",
-     "page": "product.html"
+     "page": "product.html",
+     "push": 4,
+     "tag": "GA4 - view_item",
+     "t": 17
     }
    ],
    "pixel": [
@@ -159,7 +208,9 @@
       "currency": "EUR"
      },
      "consent": "granted",
-     "page": "product.html"
+     "page": "product.html",
+     "push": 4,
+     "t": 17
     },
     {
      "event_name": "AddToCart",
@@ -172,13 +223,17 @@
       "currency": "EUR"
      },
      "consent": "granted",
-     "page": "product.html"
+     "page": "product.html",
+     "push": 6,
+     "t": 375
     }
-   ]
+   ],
+   "end": 495
   },
   {
    "step": "cart",
    "page": "cart.html",
+   "title": "Fernhill Goods: Cart",
    "dataLayer": [
     {
      "event": "consent_update",
@@ -186,6 +241,9 @@
       "analytics_storage": "granted",
       "ad_storage": "granted"
      }
+    },
+    {
+     "event": "gtm.js"
     },
     {
      "event": "page_view",
@@ -223,14 +281,27 @@
      ]
     }
    ],
+   "times": [
+    29,
+    29,
+    29,
+    29,
+    29,
+    390,
+    390
+   ],
+   "calls": [],
    "hits": [
     {
      "en": "page_view",
      "params": {
-      "page_title": "Cart"
+      "page_title": "Fernhill Goods: Cart"
      },
      "consent": "granted",
-     "page": "cart.html"
+     "page": "cart.html",
+     "push": 1,
+     "tag": "Google tag - G-DEMO000000",
+     "t": 29
     },
     {
      "en": "view_cart",
@@ -247,7 +318,10 @@
       ]
      },
      "consent": "granted",
-     "page": "cart.html"
+     "page": "cart.html",
+     "push": 4,
+     "tag": "GA4 - view_cart",
+     "t": 29
     },
     {
      "en": "begin_checkout",
@@ -263,14 +337,19 @@
       ]
      },
      "consent": "granted",
-     "page": "cart.html"
+     "page": "cart.html",
+     "push": 6,
+     "tag": "GA4 - begin_checkout",
+     "t": 390
     }
    ],
-   "pixel": []
+   "pixel": [],
+   "end": 510
   },
   {
    "step": "checkout",
    "page": "checkout.html",
+   "title": "Fernhill Goods: Checkout",
    "dataLayer": [
     {
      "event": "consent_update",
@@ -278,6 +357,9 @@
       "analytics_storage": "granted",
       "ad_storage": "granted"
      }
+    },
+    {
+     "event": "gtm.js"
     },
     {
      "event": "page_view",
@@ -302,22 +384,31 @@
      ]
     }
    ],
+   "times": [
+    16,
+    16,
+    16,
+    381,
+    381
+   ],
+   "calls": [],
    "hits": [
     {
      "en": "page_view",
      "params": {
-      "page_title": "Checkout"
+      "page_title": "Fernhill Goods: Checkout"
      },
      "consent": "granted",
-     "page": "checkout.html"
+     "page": "checkout.html",
+     "push": 1,
+     "tag": "Google tag - G-DEMO000000",
+     "t": 16
     },
     {
      "en": "add_shipping_info",
      "params": {
       "currency": "EUR",
       "value": 49.9,
-      "shipping_tier": "standard",
-      "user_email": "jane.doe@example.com",
       "items": [
        {
         "item_id": "SKU-APR-01",
@@ -325,17 +416,24 @@
         "price": 49.9,
         "quantity": 1
        }
-      ]
+      ],
+      "shipping_tier": "standard",
+      "user_email": "jane.doe@example.com"
      },
      "consent": "granted",
-     "page": "checkout.html"
+     "page": "checkout.html",
+     "push": 4,
+     "tag": "GA4 - add_shipping_info",
+     "t": 381
     }
    ],
-   "pixel": []
+   "pixel": [],
+   "end": 851
   },
   {
    "step": "purchase",
    "page": "thanks.html",
+   "title": "Fernhill Goods: Thank you",
    "dataLayer": [
     {
      "event": "consent_update",
@@ -343,6 +441,9 @@
       "analytics_storage": "granted",
       "ad_storage": "granted"
      }
+    },
+    {
+     "event": "gtm.js"
     },
     {
      "event": "page_view",
@@ -366,44 +467,47 @@
        "quantity": 1
       }
      ]
-    },
+    }
+   ],
+   "times": [
+    15,
+    15,
+    15,
+    15,
+    15
+   ],
+   "calls": [
     {
-     "ecommerce": null
-    },
-    {
-     "event": "purchase",
-     "transaction_id": "FH-10482",
-     "currency": "EUR",
-     "value": 54.8,
-     "tax": 9.13,
-     "shipping": 4.9,
-     "items": [
-      {
-       "item_id": "SKU-APR-01",
-       "item_name": "Linen apron",
-       "price": 49.9,
-       "quantity": 1
-      }
-     ]
+     "event_name": "Purchase",
+     "event_id": "FH-10482",
+     "params": {
+      "value": 54.8,
+      "currency": "EUR",
+      "content_ids": [
+       "SKU-APR-01"
+      ]
+     },
+     "at": 5,
+     "t": 15
     }
    ],
    "hits": [
     {
      "en": "page_view",
      "params": {
-      "page_title": "Thank you"
+      "page_title": "Fernhill Goods: Thank you"
      },
      "consent": "granted",
-     "page": "thanks.html"
+     "page": "thanks.html",
+     "push": 1,
+     "tag": "Google tag - G-DEMO000000",
+     "t": 15
     },
     {
      "en": "purchase",
      "params": {
-      "transaction_id": "FH-10482",
       "currency": "EUR",
       "value": 54.8,
-      "tax": 9.13,
-      "shipping": 4.9,
       "items": [
        {
         "item_id": "SKU-APR-01",
@@ -411,19 +515,22 @@
         "price": 49.9,
         "quantity": 1
        }
-      ]
+      ],
+      "transaction_id": "FH-10482",
+      "tax": 9.13,
+      "shipping": 4.9
      },
      "consent": "granted",
-     "page": "thanks.html"
+     "page": "thanks.html",
+     "push": 4,
+     "tag": "GA4 - purchase",
+     "t": 15
     },
     {
      "en": "purchase",
      "params": {
-      "transaction_id": "FH-10482",
       "currency": "EUR",
       "value": 54.8,
-      "tax": 9.13,
-      "shipping": 4.9,
       "items": [
        {
         "item_id": "SKU-APR-01",
@@ -431,10 +538,16 @@
         "price": 49.9,
         "quantity": 1
        }
-      ]
+      ],
+      "transaction_id": "FH-10482-old",
+      "tax": 9.13,
+      "shipping": 4.9
      },
      "consent": "granted",
-     "page": "thanks.html"
+     "page": "thanks.html",
+     "push": 4,
+     "tag": "GA4 - purchase (old thank-you page)",
+     "t": 15
     }
    ],
    "pixel": [
@@ -449,9 +562,12 @@
       ]
      },
      "consent": "granted",
-     "page": "thanks.html"
+     "page": "thanks.html",
+     "push": 4,
+     "t": 15
     }
-   ]
+   ],
+   "end": 144
   }
  ]
 }

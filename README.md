@@ -98,6 +98,13 @@ python -m trackaudit.sitewalk funnels/example.json     # captures real GA4 /g/co
 another deployment of the demo shop. Add `--claude` with `ANTHROPIC_API_KEY` set to have
 Claude write the explanations. They still go through the same checks.
 
+Check a container before publishing it, and reconcile orders one by one:
+
+```bash
+python -m trackaudit preview new-export.json --current live-export.json   # exit code 1 if it would break something
+python -m trackaudit reconcile --orders orders.csv --ga4 ga4.csv          # one cause per difference, plus refund events for the duplicates
+```
+
 ## How it works
 
 ```
@@ -146,6 +153,17 @@ headless Chrome walks the funnel → captures pushes, GA4 hits, consent state
 - **Any site** (`sitewalk.py`). Playwright follows a JSON funnel config. It records
   `dataLayer`, real GA4 hits, with consent read from the `gcs` parameter, and Meta pixel
   requests with their `eid`.
+- **Replay** (`simulate.py`, `web/engine.js`). A recording keeps what the site did apart from what the
+  tags sent, so any container can be run over it. The demo shop uses the same engine as its tag manager.
+  Replaying each recorded visitor gives exactly the hits Chrome recorded, and a test checks that the
+  Python and JavaScript versions agree on random drafts and damaged captures.
+- **Consent by region** (`consent.py`). Both shops are recorded for 13 kinds of visitor (EEA, California,
+  other US states; accept, analytics only, reject, no answer, Global Privacy Control). A leak is an event
+  sent without permission, a loss is one held back although the region's rule allowed it.
+- **Preview** (`preview.py`, `containers.py`). Compares what GA4 and Meta would receive before and after a
+  container change, for every recorded visitor, and refuses changes that break something.
+- **Ledger** (`ledger.py`). Matches every order to the purchases GA4 and Meta counted, in cents. Orders plus
+  causes equal the reported total exactly.
 - **Report** (`report.py`). It adds funnel coverage, a per-step event timeline and a fix
   checklist grouped by where each change happens.
 
@@ -163,7 +181,7 @@ two pixel bugs are caught by the Meta pixel + CAPI check, and they are gone in `
 |---|---|---|
 | critical | home | `page_view` sent before the visitor answers the cookie banner |
 | critical | checkout | the customer's email inside `add_shipping_info` |
-| critical | thank-you | `purchase` fires twice for the same order |
+| critical | thank-you | `purchase` is sent twice for one order: an old GTM tag adds a second hit under another transaction ID |
 | high | product | `addToCart` instead of `add_to_cart` |
 | high | cart | `begin_checkout` without `currency` |
 | high | checkout | `add_payment_info` never fires |

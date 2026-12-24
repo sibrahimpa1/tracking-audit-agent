@@ -8,6 +8,47 @@
   },
   "tag": [
    {
+    "tagId": "11",
+    "name": "Consent defaults",
+    "type": "cvt_consent_default",
+    "parameter": [
+     {
+      "type": "LIST",
+      "key": "defaults",
+      "list": [
+       {
+        "type": "MAP",
+        "map": [
+         {
+          "type": "TEMPLATE",
+          "key": "region",
+          "value": "*"
+         },
+         {
+          "type": "TEMPLATE",
+          "key": "analytics_storage",
+          "value": "denied"
+         },
+         {
+          "type": "TEMPLATE",
+          "key": "ad_storage",
+          "value": "denied"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "TEMPLATE",
+      "key": "honourGpc",
+      "value": "false"
+     }
+    ],
+    "firingTriggerId": [
+     "2147479572"
+    ]
+   },
+   {
     "tagId": "1",
     "name": "Google tag - G-DEMO000000",
     "type": "googtag",
@@ -22,7 +63,7 @@
      "2147479553"
     ],
     "consentSettings": {
-     "consentStatus": "NOT_SET"
+     "consentStatus": "NOT_NEEDED"
     }
    },
    {
@@ -221,6 +262,27 @@
       "type": "BOOLEAN",
       "key": "sendEcommerceData",
       "value": "true"
+     },
+     {
+      "type": "LIST",
+      "key": "eventSettingsTable",
+      "list": [
+       {
+        "type": "MAP",
+        "map": [
+         {
+          "type": "TEMPLATE",
+          "key": "parameter",
+          "value": "transaction_id"
+         },
+         {
+          "type": "TEMPLATE",
+          "key": "parameterValue",
+          "value": "{{DLV - transaction_id}}-old"
+         }
+        ]
+       }
+      ]
      }
     ],
     "firingTriggerId": [
@@ -471,6 +533,18 @@
       "type": "TEMPLATE",
       "key": "name",
       "value": "coupon"
+     }
+    ]
+   },
+   {
+    "variableId": "32",
+    "name": "DLV - transaction_id",
+    "type": "v",
+    "parameter": [
+     {
+      "type": "TEMPLATE",
+      "key": "name",
+      "value": "transaction_id"
      }
     ]
    }

@@ -50,8 +50,19 @@ def _type_ok(value, kind: str, plan: dict) -> bool:
     return True
 
 
+KINDS = {"string": "text", "number": "a number", "currency": "a three-letter currency code", "items": "a list with at least one item"}
+
+
+def _kind(v) -> str:
+    if v is None:
+        return "empty"
+    if isinstance(v, bool):
+        return "true/false"
+    return {str: "text" if v else "empty text", list: "a list" if v else "an empty list", dict: "an object"}.get(type(v), "a number")
+
+
 def _events(step: dict) -> list:
-    return [p for p in step["dataLayer"] if p.get("event") and not str(p["event"]).startswith("consent_")]
+    return [p for p in step["dataLayer"] if isinstance(p, dict) and isinstance(p.get("event"), str) and p["event"] and not p["event"].startswith(("consent_", "gtm."))]
 
 
 def audit(capture: dict, plan: dict | None = None) -> dict:
@@ -59,6 +70,7 @@ def audit(capture: dict, plan: dict | None = None) -> dict:
     found: list = []
     expected = plan["events"]
     seen_tx: dict = {}
+    seen_hits: dict = {}
 
     def add(*a, **k):
         found.append(Finding(*a, **k))
@@ -86,8 +98,8 @@ def audit(capture: dict, plan: dict | None = None) -> dict:
             if name in spec["steps"] and ev not in fired:
                 misnamed = any(f.rule == "misnamed_event" and f.step == name and f.title.endswith(f"'{ev}'") for f in found)
                 if not misnamed:
-                    add("missing_event", "high", name, ev, f"'{ev}' never fires on the {name} step",
-                        f"The tracking plan expects '{ev}' on the {name} step, but the page pushed nothing with that name.",
+                    add("missing_event", "high", name, ev, f"'{ev}' never {'reaches GA4' if 'pushed' in step else 'fires'} on the {name} step",
+                        f"The tracking plan expects '{ev}' on the {name} step, but {'no tag sent it' if 'pushed' in step else 'the page pushed nothing with that name'}.",
                         f"Add a GTM tag (or a dataLayer push in the site code) that sends '{ev}' with {', '.join(spec['params'])}.",
                         {"fired_on_step": fired})
         # 3. parameters: required params present and typed; items complete; no unplanned params
@@ -103,10 +115,12 @@ def audit(capture: dict, plan: dict | None = None) -> dict:
                         f"'{param}' is required for '{ev}'. Without it GA4 drops revenue or cannot build the report.",
                         f"Add '{param}' to the '{ev}' push (data layer variable in GTM).", {"push": p})
                 elif not _type_ok(p[param], kind, plan):
-                    add("wrong_type", "medium", name, ev, f"'{ev}'.{param} is {type(p[param]).__name__}, should be {kind}",
-                        f"'{param}' is sent as {json.dumps(p[param])}. GA4 expects a {kind}; strings in numeric fields break revenue sums.",
-                        f"Send '{param}' as a {kind} (no quotes) in the '{ev}' push.", {"push": p})
-            for i, item in enumerate(p.get("items") or []):
+                    add("wrong_type", "medium", name, ev, f"'{ev}'.{param} is {_kind(p[param])}, should be {KINDS[kind]}",
+                        f"'{param}' is sent as {json.dumps(p[param], ensure_ascii=False, separators=(',', ':'))}. GA4 expects {KINDS[kind]}" + ("; it can't add up text." if kind == "number" else "."),
+                        f"Send '{param}' as {KINDS[kind]} in the '{ev}' push.", {"push": p})
+            for i, item in enumerate(p["items"] if isinstance(p.get("items"), list) else []):
+                if not isinstance(item, dict):
+                    continue
                 for key, kind in plan["items_required"].items():
                     if key not in item:
                         add("item_incomplete", "medium", name, ev, f"item {i + 1} in '{ev}' has no '{key}'",
@@ -119,10 +133,17 @@ def audit(capture: dict, plan: dict | None = None) -> dict:
                 if param not in allowed:
                     add("unplanned_param", "low", name, ev, f"'{ev}' sends unplanned '{param}'",
                         f"'{param}' is not in the tracking plan.", f"Remove '{param}' or add it to the plan.", {"push": p})
-            # 4. duplicates: once-per keys
+        # 4. duplicates: once-per events, by the pushes and by the hits that left for them
+        for ev, spec in expected.items():
             key = spec.get("once_per")
-            if key and key in p:
-                seen_tx.setdefault((ev, p[key]), []).append(p)
+            if key:
+                for p in _events({"dataLayer": step.get("pushed", step["dataLayer"])}):
+                    if p["event"] == ev and key in p:
+                        seen_tx.setdefault((ev, p[key]), []).append(name)
+                ids = {p[key] for p in step.get("pushed", step["dataLayer"]) if p.get("event") == ev and key in p}
+                sent = [h for h in step["hits"] if h["en"] == ev]
+                if len(ids) == 1 and len(sent) > 1:
+                    seen_hits.setdefault((ev, next(iter(ids))), []).extend(sent)
         # 5. PII in any push, or in a hit that a tag filled from elsewhere
         flagged = set()
         for p in pushes + [{"event": h["en"], **(h.get("params") or {})} for h in step["hits"]]:
@@ -140,12 +161,18 @@ def audit(capture: dict, plan: dict | None = None) -> dict:
                     f"A GA4 hit for '{h['en']}' left the browser while analytics_storage was '{h['consent']}'. Under consent mode v2 this hit should wait or be cookieless.",
                     "Make the GA4 config tag wait for the consent update (consent initialization trigger, 'require additional consent: analytics_storage').",
                     {"hit": h})
-    for (ev, tx), pushes in seen_tx.items():
-        if len(pushes) > 1:
-            add("duplicate_event", "critical", "purchase", ev, f"'{ev}' fires {len(pushes)} times for {tx}",
-                f"The same transaction_id '{tx}' is pushed {len(pushes)} times, so revenue for this order is counted {len(pushes)} times.",
-                "Fire purchase once: remove the second listener, and add a guard (cookie or sessionStorage flag on transaction_id).",
-                {"transaction_id": tx, "count": len(pushes)})
+    for (ev, tx), steps in seen_tx.items():
+        sent = seen_hits.get((ev, tx), [])
+        n = max(len(steps), len(sent))
+        if n > 1:
+            ids = sorted({str((h.get("params") or {}).get(expected[ev]["once_per"], "")) for h in sent})
+            tags = [h["tag"] for h in sent if h.get("tag")]
+            renamed = len(ids) > 1
+            add("duplicate_event", "critical", steps[0], ev, f"'{ev}' is sent {n} times for {tx}",
+                f"GA4 receives {n} hits for the order '{tx}'" + (f" under different IDs ({', '.join(ids)}), so it can't tell they are one order" if renamed else "")
+                + f". Its revenue is counted {n} times.",
+                f"Send {ev} once: " + (f"pause '{tags[-1]}' in GTM." if len(set(tags)) > 1 else "remove the second listener, and guard on transaction_id (cookie or sessionStorage)."),
+                {"transaction_id": tx, "count": n, **({"sent_as": ids} if ids else {}), **({"tags": tags} if tags else {})})
     found.sort(key=lambda f: (SEVERITY[f.severity], [s["step"] for s in capture["steps"]].index(f.step), f.rule))
     for i, f in enumerate(found, 1):
         f.id = f"F-{i:02d}"

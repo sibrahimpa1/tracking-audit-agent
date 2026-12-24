@@ -54,7 +54,7 @@ jobs:
       - name: The container runs as a normal user, refuses to start open, and becomes ready
         run: |
           test "$(docker run --rm tally id -u)" = 10001
-          ! docker run --rm tally
-          docker run -d --name t -e TALLY_DEV_AUTH=1 -p 127.0.0.1:8008:8000 tally
+          if docker run --rm tally; then echo 'started without tokens'; exit 1; fi
+          docker run -d --name tally -e TALLY_DEV_AUTH=1 -p 127.0.0.1:8008:8000 tally
           for i in $(seq 20); do curl -fs http://127.0.0.1:8008/readyz && exit 0; sleep 1; done
-          docker logs t; exit 1
+          docker logs tally; exit 1

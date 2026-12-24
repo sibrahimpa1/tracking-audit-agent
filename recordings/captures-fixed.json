@@ -1,10 +1,17 @@
 {
  "site": "Fernhill Goods (synthetic demo shop)",
+ "region": "EEA",
+ "choice": "accept",
+ "gpc": false,
  "steps": [
   {
    "step": "home",
    "page": "index.html",
+   "title": "Fernhill Goods: Shop",
    "dataLayer": [
+    {
+     "event": "gtm.js"
+    },
     {
      "event": "page_view",
      "page_title": "Shop"
@@ -43,12 +50,34 @@
      }
     }
    ],
-   "hits": [],
-   "pixel": []
+   "times": [
+    38,
+    38,
+    38,
+    38,
+    397
+   ],
+   "calls": [],
+   "hits": [
+    {
+     "en": "page_view",
+     "params": {
+      "page_title": "Fernhill Goods: Shop"
+     },
+     "consent": "granted",
+     "page": "index.html",
+     "push": 4,
+     "tag": "Google tag - G-DEMO000000",
+     "t": 397
+    }
+   ],
+   "pixel": [],
+   "end": 517
   },
   {
    "step": "product",
    "page": "product.html",
+   "title": "Fernhill Goods: Linen apron",
    "dataLayer": [
     {
      "event": "consent_update",
@@ -56,6 +85,9 @@
       "analytics_storage": "granted",
       "ad_storage": "granted"
      }
+    },
+    {
+     "event": "gtm.js"
     },
     {
      "event": "page_view",
@@ -94,14 +126,54 @@
      ]
     }
    ],
+   "times": [
+    28,
+    28,
+    28,
+    28,
+    28,
+    391,
+    391
+   ],
+   "calls": [
+    {
+     "event_name": "ViewContent",
+     "event_id": "vc-SKU-APR-01",
+     "params": {
+      "content_ids": [
+       "SKU-APR-01"
+      ],
+      "value": 49.9,
+      "currency": "EUR"
+     },
+     "at": 5,
+     "t": 29
+    },
+    {
+     "event_name": "AddToCart",
+     "event_id": "atc-7f3e2a",
+     "params": {
+      "content_ids": [
+       "SKU-APR-01"
+      ],
+      "value": 49.9,
+      "currency": "EUR"
+     },
+     "at": 7,
+     "t": 391
+    }
+   ],
    "hits": [
     {
      "en": "page_view",
      "params": {
-      "page_title": "Linen apron"
+      "page_title": "Fernhill Goods: Linen apron"
      },
      "consent": "granted",
-     "page": "product.html"
+     "page": "product.html",
+     "push": 0,
+     "tag": "Google tag - G-DEMO000000",
+     "t": 28
     },
     {
      "en": "view_item",
@@ -118,7 +190,10 @@
       ]
      },
      "consent": "granted",
-     "page": "product.html"
+     "page": "product.html",
+     "push": 4,
+     "tag": "GA4 - view_item",
+     "t": 28
     },
     {
      "en": "add_to_cart",
@@ -135,7 +210,10 @@
       ]
      },
      "consent": "granted",
-     "page": "product.html"
+     "page": "product.html",
+     "push": 6,
+     "tag": "GA4 - add_to_cart",
+     "t": 391
     }
    ],
    "pixel": [
@@ -150,7 +228,9 @@
       "currency": "EUR"
      },
      "consent": "granted",
-     "page": "product.html"
+     "page": "product.html",
+     "push": 4,
+     "t": 29
     },
     {
      "event_name": "AddToCart",
@@ -163,13 +243,17 @@
       "currency": "EUR"
      },
      "consent": "granted",
-     "page": "product.html"
+     "page": "product.html",
+     "push": 6,
+     "t": 391
     }
-   ]
+   ],
+   "end": 511
   },
   {
    "step": "cart",
    "page": "cart.html",
+   "title": "Fernhill Goods: Cart",
    "dataLayer": [
     {
      "event": "consent_update",
@@ -177,6 +261,9 @@
       "analytics_storage": "granted",
       "ad_storage": "granted"
      }
+    },
+    {
+     "event": "gtm.js"
     },
     {
      "event": "page_view",
@@ -214,14 +301,27 @@
      ]
     }
    ],
+   "times": [
+    20,
+    20,
+    20,
+    20,
+    20,
+    378,
+    378
+   ],
+   "calls": [],
    "hits": [
     {
      "en": "page_view",
      "params": {
-      "page_title": "Cart"
+      "page_title": "Fernhill Goods: Cart"
      },
      "consent": "granted",
-     "page": "cart.html"
+     "page": "cart.html",
+     "push": 0,
+     "tag": "Google tag - G-DEMO000000",
+     "t": 20
     },
     {
      "en": "view_cart",
@@ -238,7 +338,10 @@
       ]
      },
      "consent": "granted",
-     "page": "cart.html"
+     "page": "cart.html",
+     "push": 4,
+     "tag": "GA4 - view_cart",
+     "t": 20
     },
     {
      "en": "begin_checkout",
@@ -254,14 +357,19 @@
       ]
      },
      "consent": "granted",
-     "page": "cart.html"
+     "page": "cart.html",
+     "push": 6,
+     "tag": "GA4 - begin_checkout",
+     "t": 378
     }
    ],
-   "pixel": []
+   "pixel": [],
+   "end": 498
   },
   {
    "step": "checkout",
    "page": "checkout.html",
+   "title": "Fernhill Goods: Checkout",
    "dataLayer": [
     {
      "event": "consent_update",
@@ -269,6 +377,9 @@
       "analytics_storage": "granted",
       "ad_storage": "granted"
      }
+    },
+    {
+     "event": "gtm.js"
     },
     {
      "event": "page_view",
@@ -309,21 +420,33 @@
      ]
     }
    ],
+   "times": [
+    34,
+    34,
+    34,
+    392,
+    392,
+    742,
+    742
+   ],
+   "calls": [],
    "hits": [
     {
      "en": "page_view",
      "params": {
-      "page_title": "Checkout"
+      "page_title": "Fernhill Goods: Checkout"
      },
      "consent": "granted",
-     "page": "checkout.html"
+     "page": "checkout.html",
+     "push": 0,
+     "tag": "Google tag - G-DEMO000000",
+     "t": 34
     },
     {
      "en": "add_shipping_info",
      "params": {
       "currency": "EUR",
       "value": 49.9,
-      "shipping_tier": "standard",
       "items": [
        {
         "item_id": "SKU-APR-01",
@@ -331,17 +454,20 @@
         "price": 49.9,
         "quantity": 1
        }
-      ]
+      ],
+      "shipping_tier": "standard"
      },
      "consent": "granted",
-     "page": "checkout.html"
+     "page": "checkout.html",
+     "push": 4,
+     "tag": "GA4 - add_shipping_info",
+     "t": 392
     },
     {
      "en": "add_payment_info",
      "params": {
       "currency": "EUR",
       "value": 49.9,
-      "payment_type": "card",
       "items": [
        {
         "item_id": "SKU-APR-01",
@@ -349,17 +475,23 @@
         "price": 49.9,
         "quantity": 1
        }
-      ]
+      ],
+      "payment_type": "card"
      },
      "consent": "granted",
-     "page": "checkout.html"
+     "page": "checkout.html",
+     "push": 6,
+     "tag": "GA4 - add_payment_info",
+     "t": 742
     }
    ],
-   "pixel": []
+   "pixel": [],
+   "end": 862
   },
   {
    "step": "purchase",
    "page": "thanks.html",
+   "title": "Fernhill Goods: Thank you",
    "dataLayer": [
     {
      "event": "consent_update",
@@ -367,6 +499,9 @@
       "analytics_storage": "granted",
       "ad_storage": "granted"
      }
+    },
+    {
+     "event": "gtm.js"
     },
     {
      "event": "page_view",
@@ -392,23 +527,45 @@
      ]
     }
    ],
+   "times": [
+    26,
+    26,
+    26,
+    26,
+    26
+   ],
+   "calls": [
+    {
+     "event_name": "Purchase",
+     "event_id": "order_FH-10482",
+     "params": {
+      "value": 54.8,
+      "currency": "EUR",
+      "content_ids": [
+       "SKU-APR-01"
+      ]
+     },
+     "at": 5,
+     "t": 26
+    }
+   ],
    "hits": [
     {
      "en": "page_view",
      "params": {
-      "page_title": "Thank you"
+      "page_title": "Fernhill Goods: Thank you"
      },
      "consent": "granted",
-     "page": "thanks.html"
+     "page": "thanks.html",
+     "push": 0,
+     "tag": "Google tag - G-DEMO000000",
+     "t": 26
     },
     {
      "en": "purchase",
      "params": {
-      "transaction_id": "FH-10482",
       "currency": "EUR",
       "value": 54.8,
-      "tax": 9.13,
-      "shipping": 4.9,
       "items": [
        {
         "item_id": "SKU-APR-01",
@@ -416,10 +573,16 @@
         "price": 49.9,
         "quantity": 1
        }
-      ]
+      ],
+      "transaction_id": "FH-10482",
+      "tax": 9.13,
+      "shipping": 4.9
      },
      "consent": "granted",
-     "page": "thanks.html"
+     "page": "thanks.html",
+     "push": 4,
+     "tag": "GA4 - purchase",
+     "t": 26
     }
    ],
    "pixel": [
@@ -434,9 +597,12 @@
       ]
      },
      "consent": "granted",
-     "page": "thanks.html"
+     "page": "thanks.html",
+     "push": 4,
+     "t": 26
     }
-   ]
+   ],
+   "end": 154
   }
  ]
 }

@@ -18,54 +18,33 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .simulate import CONSENT_DEFAULT, GA4_EVENT, GOOGLE_TAG, param, table, trigger_event
+
 ROOT = Path(__file__).resolve().parent.parent
 PII = {"email", "user_email", "phone", "first_name", "last_name", "address"}
-GA4_EVENT, GOOGLE_TAG = "gaawe", "googtag"
 
 
 def load(path: Path = ROOT / "recordings" / "gtm_container.json") -> dict:
     return json.loads(path.read_text())
 
 
-def _param(tag: dict, key: str):
-    return next((p.get("value") for p in tag.get("parameter", []) if p.get("key") == key), None)
-
-
-def _settings(tag: dict) -> list:
-    table = next((p for p in tag.get("parameter", []) if p.get("key") == "eventSettingsTable"), None)
-    out = []
-    for row in (table or {}).get("list", []):
-        m = {x["key"]: x.get("value") for x in row.get("map", [])}
-        out.append((m.get("parameter"), m.get("parameterValue")))
-    return out
-
-
-def _trigger_event(trigger: dict) -> str | None:
-    if trigger.get("type") != "CUSTOM_EVENT":
-        return None
-    for f in trigger.get("customEventFilter", []):
-        vals = {p["key"]: p.get("value") for p in f.get("parameter", [])}
-        if vals.get("arg0") == "{{_event}}":
-            return vals.get("arg1")
-    return None
-
-
 def check(container: dict, capture: dict, plan: dict) -> dict:
     cv = container["containerVersion"]
     tags, triggers, variables = cv.get("tag", []), cv.get("trigger", []), cv.get("variable", [])
     trig = {t["triggerId"]: t for t in triggers}
-    pushed = {p["event"] for s in capture["steps"] for p in s["dataLayer"] if p.get("event")}
+    pushed = list(dict.fromkeys(p["event"] for s in capture["steps"] for p in s["dataLayer"] if p.get("event")))
     findings = []
 
     def add(rule, severity, title, detail, fix, evidence, explains=None):
         findings.append({"rule": rule, "severity": severity, "title": title, "detail": detail, "fix": fix,
                          "evidence": evidence, "explains": explains or []})
 
-    ga4 = [t for t in tags if t["type"] == GA4_EVENT]
+    active = [t for t in tags if not t.get("paused")]
+    ga4 = [t for t in active if t["type"] == GA4_EVENT]
     by_event: dict = {}
     for t in ga4:
-        listened = {_trigger_event(trig[i]) for i in t.get("firingTriggerId", []) if i in trig}
-        by_event.setdefault(_param(t, "eventName"), []).append((t, listened))
+        listened = {trigger_event(trig[i]) for i in t.get("firingTriggerId", []) if i in trig} - {None}
+        by_event.setdefault(param(t, "eventName"), []).append((t, listened))
     # duplicates
     for ev, ts in by_event.items():
         if len(ts) > 1:
@@ -77,9 +56,9 @@ def check(container: dict, capture: dict, plan: dict) -> dict:
                     f"Pause or delete {names[-1]!r}; keep one GA4 event tag per event.", {"tags": names}, [f"duplicate_event:{ev}"])
     # dead triggers
     for t in triggers:
-        ev = _trigger_event(t)
-        users = [x["name"] for x in tags if t["triggerId"] in x.get("firingTriggerId", [])]
-        if ev and users and ev not in pushed:
+        ev = trigger_event(t)
+        users = [x["name"] for x in active if t["triggerId"] in x.get("firingTriggerId", [])]
+        if ev and not ev.startswith(("gtm.", "consent_")) and users and ev not in pushed:
             near = next((p for p in pushed if p.replace("_", "").lower() == ev.replace("_", "").lower()), None)
             add("gtm_dead_trigger", "high", f"trigger {t['name']!r} waits for '{ev}', which the site never pushes",
                 f"The site pushes {near!r} instead, so {', '.join(repr(u) for u in users)} never fires." if near else
@@ -95,16 +74,21 @@ def check(container: dict, capture: dict, plan: dict) -> dict:
                 {"planned_event": ev}, [f"missing_event:{ev}"])
     # PII in parameters
     for t in ga4:
-        for param, value in _settings(t):
+        for name, value in [(r.get("parameter"), r.get("parameterValue")) for r in table(t, "eventSettingsTable")]:
             var = (value or "").strip("{} ").lower()
-            if (param or "").lower() in PII or any(p in var for p in PII):
-                add("gtm_pii_param", "critical", f"{t['name']!r} maps personal data into '{param}'",
-                    f"The tag sends '{param}' = {value}, which puts customer data into GA4.",
-                    f"Delete the '{param}' row from {t['name']!r} and the variable behind it.",
-                    {"tag": t["name"], "parameter": param, "value": value}, [f"pii:{_param(t, 'eventName')}"])
+            if (name or "").lower() in PII or any(p in var for p in PII):
+                add("gtm_pii_param", "critical", f"{t['name']!r} maps personal data into '{name}'",
+                    f"The tag sends '{name}' = {value}, which puts customer data into GA4.",
+                    f"Delete the '{name}' row from {t['name']!r} and the variable behind it.",
+                    {"tag": t["name"], "parameter": name, "value": value}, [f"pii:{param(t, 'eventName')}"])
     # consent on non-Google tags
-    for t in tags:
-        if t["type"] not in (GA4_EVENT, GOOGLE_TAG) and t.get("consentSettings", {}).get("consentStatus") != "NEEDED":
+    for t in active:
+        if t["type"] in (GA4_EVENT, GOOGLE_TAG) and t.get("consentSettings", {}).get("consentStatus") == "NOT_NEEDED":
+            add("gtm_consent_setting", "critical", f"{t['name']!r} doesn't wait for consent",
+                "Its consent setting is 'No additional consent required', which switches off the check Google tags do on their own. It sends a hit on every page load, whatever the visitor chose.",
+                f"In {t['name']!r} > Advanced > Consent settings, require analytics_storage, and fire it on the consent update too.",
+                {"tag": t["name"], "type": t["type"], "consentStatus": "NOT_NEEDED"}, [f"consent_leak:{'page_view' if t['type'] == GOOGLE_TAG else param(t, 'eventName')}"])
+        if t["type"] not in (GA4_EVENT, GOOGLE_TAG, CONSENT_DEFAULT) and t.get("consentSettings", {}).get("consentStatus") != "NEEDED":
             add("gtm_consent_setting", "high", f"{t['name']!r} has no consent requirement",
                 "Google tags adjust to consent mode on their own; custom HTML tags such as a Meta pixel do not. This one fires on every page whatever the visitor chose.",
                 f"In {t['name']!r} > Advanced > Consent settings, require additional consent for ad_storage.",
@@ -127,8 +111,8 @@ def check(container: dict, capture: dict, plan: dict) -> dict:
     summary = {"tags": len(tags), "ga4_event_tags": len(ga4), "triggers": len(triggers), "variables": len(variables),
                "container": cv.get("container", {}).get("name", "")}
     return {"findings": findings, "summary": summary,
-            "tags": [{"name": t["name"], "type": t["type"], "event": _param(t, "eventName"),
-                      "triggers": [trig[i]["name"] if i in trig else "All Pages" for i in t.get("firingTriggerId", [])],
+            "tags": [{"name": t["name"], "type": t["type"], "event": param(t, "eventName"),
+                      "id": t["tagId"], "paused": bool(t.get("paused")), "triggers": [trig[i]["name"] if i in trig else "All Pages" for i in t.get("firingTriggerId", [])],
                       "consent": t.get("consentSettings", {}).get("consentStatus")} for t in tags]}
 
 

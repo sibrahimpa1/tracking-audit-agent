@@ -21,7 +21,7 @@ AREA = {"capi_dedup": "Meta pixel / CAPI", "gtm_duplicate_tag": "Tags", "gtm_pii
 def funnel(capture: dict, plan: dict, findings: list) -> list:
     rows = []
     for step in capture["steps"]:
-        fired = [p["event"] for p in step["dataLayer"] if p.get("event") and not p["event"].startswith("consent_")]
+        fired = [p["event"] for p in step["dataLayer"] if p.get("event") and not str(p["event"]).startswith(("consent_", "gtm."))]
         expected = [e for e, spec in plan["events"].items() if step["step"] in spec["steps"]]
         rows.append({"step": step["step"], "page": step["page"], "expected": expected, "fired": fired,
                      "hits": [{"en": h["en"], "consent": h["consent"]} for h in step["hits"]],
@@ -32,7 +32,7 @@ def funnel(capture: dict, plan: dict, findings: list) -> list:
 def _timeline(step: dict) -> list:
     """Everything that happened on one step, in order: pushes, GA4 hits (with consent) and pixel events."""
     out = [{"kind": "consent" if str(p.get("event", "")).startswith("consent_") else "push", "name": p.get("event", "")}
-           for p in step["dataLayer"] if p.get("event")]
+           for p in step["dataLayer"] if p.get("event") and not str(p["event"]).startswith("gtm.")]
     out += [{"kind": "hit" if h["consent"] == "granted" else "hit_denied", "name": h["en"]} for h in step["hits"]]
     out += [{"kind": "pixel", "name": p["event_name"], "id": p.get("event_id")} for p in step.get("pixel", [])]
     return out

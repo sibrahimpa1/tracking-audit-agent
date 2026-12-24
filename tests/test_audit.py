@@ -49,6 +49,8 @@ def fixed_capture():
         h["params"].pop("user_email", None)
     chk.append({"event": "add_payment_info", "currency": "EUR", "value": 49.9,
                 "items": [{"item_id": "SKU-APR-01", "item_name": "Linen apron", "price": 49.9, "quantity": 1}]})
+    twice = [h for h in steps["purchase"]["hits"] if h["en"] == "purchase"][1:]
+    steps["purchase"]["hits"] = [h for h in steps["purchase"]["hits"] if h not in twice]
     pur = steps["purchase"]["dataLayer"]
     first = next(i for i, p in enumerate(pur) if p.get("event") == "purchase")
     steps["purchase"]["dataLayer"] = [p for i, p in enumerate(pur) if p.get("event") != "purchase" or i == first]

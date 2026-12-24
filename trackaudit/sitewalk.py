@@ -37,6 +37,23 @@ def _number(v: str):
         return v
 
 
+def normalise(pushes: list) -> list:
+    """dataLayer also holds gtag() calls ({"0": "event", "1": name, "2": params}) and, on some sites,
+    plain functions or arrays. Keep what the rules can read, as pushes."""
+    out = []
+    for p in pushes or []:
+        if not isinstance(p, dict):
+            continue
+        cmd, name, params = p.get("0"), p.get("1"), p.get("2")
+        if cmd == "event" and isinstance(name, str):
+            out.append({**(params if isinstance(params, dict) else {}), "event": name})
+        elif cmd == "consent" and isinstance(params, dict):
+            out.append({"event": f"consent_{name}", "consent": params})
+        elif "0" not in p:
+            out.append(p)
+    return out
+
+
 def check_config(config: dict) -> None:
     """Fail before the browser starts: only web pages, never file:// or chrome:// addresses."""
     if not config.get("steps"):
@@ -120,7 +137,7 @@ def walk(config: dict, chrome: str | None = None, headless: bool = True) -> dict
             data_layer = page.evaluate("JSON.parse(JSON.stringify(window.dataLayer || []))")
             mimic_hits = page.evaluate("window.__hits ? JSON.parse(JSON.stringify(window.__hits)) : []")
             mimic_pixel = page.evaluate("window.__pixel ? JSON.parse(JSON.stringify(window.__pixel)) : []")
-            steps.append({"step": step["step"], "page": step["url"], "dataLayer": data_layer,
+            steps.append({"step": step["step"], "page": step["url"], "dataLayer": normalise(data_layer),
                           "hits": list(hits) + mimic_hits, "pixel": list(pixel) + mimic_pixel})
         browser.close()
     return {"site": config.get("name", "site"), "steps": steps}

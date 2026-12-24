@@ -17,19 +17,21 @@ alerts, as background jobs with roles and a hash-chained audit log.
 from __future__ import annotations
 
 import calendar
-import copy
 import datetime
 import logging
 import re
 import time
 
-from .audit import ROOT
+from . import containers, demo_orders, gtm, ledger
+from .audit import ROOT, load_plan, redact
 from .platform.adapters import Mock
 from .platform.audit import Audit
 from .platform.auth import Forbidden, Roles
 from .platform.jobs import Jobs, Permanent
 from .platform.store import Conflict, Store
+from .preview import preview
 from .report import build
+from .simulate import simulate
 
 log = logging.getLogger("trackaudit")
 
@@ -37,7 +39,7 @@ USERS = {"ines": {"name": "Ines Moreau", "role": "Analyst"}, "kofi": {"name": "K
          "hana": {"name": "Hana Sato", "role": "Marketing lead"}, "ravi": {"name": "Ravi Patel", "role": "Admin"}}
 PERMISSIONS = {
     "audit.run": ["Analyst", "Developer", "Admin"], "finding.accept": ["Analyst"], "recon.run": ["Analyst", "Admin"],
-    "errors.manage": ["Admin"], "settings.edit": ["Admin"], "worker.run": ["Admin"], "read": ["Analyst", "Developer", "Marketing lead", "Admin"],
+    "errors.manage": ["Admin"], "settings.edit": ["Admin"], "worker.run": ["Admin"], "container.preview": ["Analyst", "Developer", "Admin"], "read": ["Analyst", "Developer", "Marketing lead", "Admin"],
 }
 DEFAULT_SETTINGS = {"audit_hour": 2, "recon_hour": 6, "recon_tolerance": 0.15, "alert_channel": "#tracking", "ticket_project": "FERN"}
 SETTING_CHECKS = {
@@ -138,6 +140,7 @@ class Service:
         # one transaction: a crash leaves either the whole night or nothing for the retry to redo
         with self.s.tx():
             self.s.put("run", p["night"], run, status="done")
+            self.s.put("session", "latest", {f"{cap.get('region', 'EEA')}/{cap.get('choice', 'accept')}": redact(cap, load_plan())}, status="done")
             tickets = {t["fp"]: t for t in self.s.list("ticket")}
             ended = self._end_acceptances(tickets)
             for k, f in found.items():
@@ -242,6 +245,10 @@ class Service:
         off = [n for n, r in (("Shop orders", orders), ("GA4 Data API", ga4), ("Meta Insights", meta)) if r is None]
         if off:
             raise Permanent(f"not connected: {', '.join(off)}")
+        books = {}
+        if orders.get("rows") is not None:
+            for name, got in (("ga4", ga4), ("meta", meta)):
+                books[name] = ledger.reconcile(orders["rows"], got["rows"], name)
         consent = orders["consent_rate"]
         exp_ga4 = orders["count"] * consent
         exp_meta = orders["count"] * orders["meta_match_rate"]
@@ -258,12 +265,35 @@ class Service:
         if abs(gap_meta) > tol:
             flags.append({"source": "Meta", "gap": round(gap_meta, 3), "explained_by": [t["key"] for t in open_t if t["rule"] == "capi_dedup" and t["step"] == "purchase"]})
         rec = {"day": p["day"], "orders": orders["count"], "revenue": orders["revenue"], "ga4": ga4["count"], "ga4_revenue": ga4["revenue"], "meta": meta["count"],
-               "expected_ga4": round(exp_ga4, 1), "expected_meta": round(exp_meta, 1), "gap_ga4": round(gap_ga4, 3), "gap_meta": round(gap_meta, 3), "flags": flags}
-        self.s.put("recon", p["day"], rec, status="flagged" if flags else "ok")
+               "expected_ga4": round(exp_ga4, 1), "expected_meta": round(exp_meta, 1), "gap_ga4": round(gap_ga4, 3), "gap_meta": round(gap_meta, 3), "flags": flags,
+               "ledger": {k: {x: b[x] for x in ("net", "reported", "causes")} for k, b in books.items()}}
+        with self.s.tx():
+            self.s.put("recon", p["day"], rec, status="flagged" if flags else "ok")
+            if books:
+                self.s.put("ledger", p["day"], {"orders": orders["rows"], **books})
         if flags:
             self.notify(f"Reconciliation {p['day']}: " + "; ".join(f"{f['source']} purchases {f['gap']:+.0%} against orders" + (f" (open: {', '.join(f['explained_by'])})" if f["explained_by"] else "") for f in flags),
                         f"notify:recon:{p['day']}")
         return {"flags": len(flags)}
+
+    # ---------------------------------------------------------------- container changes
+    def preview(self, user, draft, current=None):
+        """What publishing this container would change, on the last audited session."""
+        self._require(user, "container.preview")
+        current = current or self.adapters["GTM API"].call("live")
+        if not current:
+            raise ValueError("GTM isn't connected. Send the live container as 'current'.")
+        sessions = self.s.get("session", "latest")
+        if sessions is None:
+            raise ValueError("There is no recorded session yet. Run an audit first.")
+        sessions = {k: v for k, v in sessions.items() if not k.startswith("_")}
+        try:
+            out = preview(current, draft, sessions, load_plan(), self.server_events)
+        except (KeyError, TypeError, AttributeError, StopIteration):
+            raise ValueError("That is not a GTM container export.")
+        self.audit.record(user, "container.previewed", (draft["containerVersion"].get("container") or {}).get("publicId"),
+                          {"safe": out["safe"], "introduced": [f["key"] for f in out["introduced"]]}, USERS[user]["role"])
+        return out
 
     # ---------------------------------------------------------------- admin
     def error_action(self, user, job_id, what):
@@ -287,32 +317,28 @@ class Service:
 
 # ---------------------------------------------------------------- the demo week
 DAYS = ["Mon 30 Nov", "Tue 1 Dec", "Wed 2 Dec", "Thu 3 Dec", "Fri 4 Dec", "Sat 5 Dec", "Sun 6 Dec"]
-ORDERS = [212, 198, 205, 221, 240, 263, 187]
-AOV = [61.4, 58.9, 63.2, 60.1, 62.7, 57.8, 64.5]
-GA4_DUP = [1.0, 0.75, 0.0, 0.3, 0.4, 0.0, 0.0]   # share of orders the duplicate purchase tag counted twice that day
-META_DUP = [1.0, 0.75, 0.0, 0.0, 0.0, 0.0, 0.0]  # share Meta counted twice (pixel and CAPI without a shared eventID)
-CONSENT, META_MATCH = 0.82, 0.9
 
 
 def captures():
     from .report import load_capture
-    buggy = load_capture()
     fixed = load_capture(ROOT / "recordings" / "captures-fixed.json")
-    regressed = copy.deepcopy(fixed)
-    st = regressed["steps"][-1]
-    st["dataLayer"].append(copy.deepcopy(next(x for x in st["dataLayer"] if x.get("event") == "purchase")))
-    st["hits"].append(copy.deepcopy(st["hits"][-1]))
-    return {"buggy": buggy, "fixed": fixed, "regressed": regressed}
+    return {"buggy": load_capture(), "fixed": fixed, "regressed": simulate(containers.versions(gtm.load())[42], fixed)}
 
 
 NIGHTS = {"Mon 30 Nov": "buggy", "Tue 1 Dec": "buggy", "Wed 2 Dec": "fixed", "Thu 3 Dec": "fixed", "Fri 4 Dec": "regressed", "Sat 5 Dec": "fixed", "Sun 6 Dec": "fixed"}
 GTM_VERSIONS = [
-    {"id": 41, "name": "Consent mode v2 and Meta CAPI event IDs", "by": "Kofi Mensah", "published_at": DAY0 + 86400 + 18 * 3600 + 20 * 60,
-     "changes": ["consent default denied before any tag", "event_id passed to pixel and CAPI", "add_to_cart trigger renamed", "user_email variable removed"]},
-    {"id": 42, "name": "Black Friday banner tags", "by": "Leo Brandt (agency)", "published_at": DAY0 + 3 * 86400 + 16 * 3600 + 40 * 60,
-     "changes": ["new tag: GA4 purchase (agency copy)", "new trigger: thank-you page view", "new tag: banner impressions"]},
-    {"id": 43, "name": "Roll back to version 41", "by": "Kofi Mensah", "published_at": DAY0 + 4 * 86400 + 9 * 3600 + 30 * 60, "changes": ["restores version 41"]},
+    {"id": 41, "name": "Consent mode v2 and the audit's fix list", "by": "Kofi Mensah", "published_at": DAY0 + 86400 + 18 * 3600 + 20 * 60},
+    {"id": 42, "name": "Black Friday banner tags", "by": "Leo Brandt (agency)", "published_at": DAY0 + 3 * 86400 + 16 * 3600 + 40 * 60},
+    {"id": 43, "name": "Roll back to version 41", "by": "Kofi Mensah", "published_at": DAY0 + 4 * 86400 + 9 * 3600 + 30 * 60},
 ]
+_history = containers.versions(gtm.load())
+for _v in GTM_VERSIONS:
+    _v["changes"] = [containers.describe(d) for d in containers.diff(_history[_v["id"] - 1], _history[_v["id"]])]
+
+
+def live_version(ts):
+    """The container version that was published at a moment of the demo week."""
+    return max([40] + [v["id"] for v in GTM_VERSIONS if v["published_at"] <= ts])
 
 
 def demo_run():
@@ -333,25 +359,25 @@ def demo_run():
     def capture(night, base=None):
         return caps[NIGHTS[night]]
 
+    week = demo_orders.generate(DAY0, live_version)
+
     def shop(day, **kw):
-        i = DAYS.index(day)
-        return {"count": ORDERS[i], "revenue": round(ORDERS[i] * AOV[i], 2), "consent_rate": CONSENT, "meta_match_rate": META_MATCH}
+        rows = [o for o in week["orders"] if o["day"] == DAYS.index(day)]
+        share = lambda k: sum(o["consent"].get(k) == "granted" for o in rows) / len(rows)  # noqa: E731
+        return {"count": len(rows), "revenue": sum(o["value"] for o in rows) / 100, "consent_rate": share("analytics_storage"), "meta_match_rate": share("ad_storage"), "rows": rows}
 
-    def ga4(day, **kw):
-        i = DAYS.index(day)
-        n = ORDERS[i] * CONSENT * (1 + GA4_DUP[i])
-        return {"count": round(n), "revenue": round(n * AOV[i], 2)}
-
-    def meta(day, **kw):
-        i = DAYS.index(day)
-        return {"count": round(ORDERS[i] * META_MATCH * (1 + META_DUP[i]))}
+    def counted(tool):
+        def purchases(day, **kw):
+            rows = [{"id": r["id"], "value": r["value"]} for r in week[tool] if r["day"] == DAYS.index(day)]
+            return {"count": len(rows), "revenue": sum(r["value"] for r in rows) / 100, "rows": rows}
+        return purchases
 
     adapters = {k: Mock(k) for k in ENV}
     adapters["Browser"] = Mock("Browser", {"capture": capture})
-    adapters["GTM API"] = Mock("GTM API", {"versions": lambda **kw: [v for v in GTM_VERSIONS if v["published_at"] <= clock[0]]})
+    adapters["GTM API"] = Mock("GTM API", {"versions": lambda **kw: [v for v in GTM_VERSIONS if v["published_at"] <= clock[0]], "live": lambda **kw: _history[live_version(clock[0])]})
     adapters["Shop orders"] = Mock("Shop orders", {"orders": shop})
-    adapters["GA4 Data API"] = Mock("GA4 Data API", {"purchases": ga4})
-    adapters["Meta Insights"] = Mock("Meta Insights", {"purchases": meta})
+    adapters["GA4 Data API"] = Mock("GA4 Data API", {"purchases": counted("ga4")})
+    adapters["Meta Insights"] = Mock("Meta Insights", {"purchases": counted("meta")})
     svc = Service(capi.load_server(), Store(clock=lambda: clock[0]), adapters)
 
     def attempt(fn, *a):

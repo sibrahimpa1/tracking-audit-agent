@@ -16,7 +16,7 @@ from typing import Optional
 
 try:
     from fastapi import Depends, FastAPI, Header, HTTPException, Request
-    from fastapi.responses import JSONResponse
+    from fastapi.responses import JSONResponse, Response
     from pydantic import BaseModel, Field
 except ImportError:  # pragma: no cover
     FastAPI, BaseModel = None, object
@@ -24,6 +24,7 @@ except ImportError:  # pragma: no cover
     def Field(*a, **k):
         return None
 
+from . import ledger
 from .platform.auth import Forbidden
 from .platform.store import Conflict
 from .service import Service
@@ -41,6 +42,11 @@ class AuditIn(BaseModel):
 class AcceptIn(BaseModel):
     reason: str = Field(max_length=500)
     until: str = Field(max_length=10)
+
+
+class PreviewIn(BaseModel):
+    container: dict
+    current: Optional[dict] = None
 
 
 class DayIn(BaseModel):
@@ -96,7 +102,7 @@ def make_app(svc, tokens=None, dev_auth=False):
 
     tokens = tokens or {}
     app = FastAPI(title="Tally", version="3.0")
-    app.add_middleware(BodyLimit)
+    app.add_middleware(BodyLimit, larger={"/api/preview": 5 * 1024 * 1024})
 
     @app.middleware("http")
     async def headers(request: Request, call_next):
@@ -164,6 +170,33 @@ def make_app(svc, tokens=None, dev_auth=False):
     @app.get("/api/recon")
     def recon(user: str = Depends(reader)):
         return svc.s.list("recon")
+
+    def book(day: str) -> dict:
+        b = svc.s.get("ledger", day)
+        if b is None:
+            raise HTTPException(404, "That day has not been reconciled order by order.")
+        return b
+
+    @app.get("/api/ledger/{day}")
+    def ledger_day(day: str, user: str = Depends(reader)):
+        b = book(day)
+        return {k: {x: b[k][x] for x in ("net", "reported", "causes", "unknown")} for k in ("ga4", "meta")}
+
+    @app.get("/api/ledger/{day}/orders.csv")
+    def ledger_csv(day: str, user: str = Depends(reader)):
+        b = book(day)
+        return Response(ledger.orders_csv(b["orders"], b["ga4"], b["meta"]), media_type="text/csv",
+                        headers={"Content-Disposition": 'attachment; filename="orders.csv"'})
+
+    @app.get("/api/ledger/{day}/refunds")
+    def ledger_refunds(day: str, user: str = Depends(who)):
+        guard(svc.roles.require, user, "recon.run")
+        b = book(day)
+        return ledger.refund_events(b["orders"], b["ga4"])
+
+    @app.post("/api/preview")
+    def preview(body: PreviewIn, user: str = Depends(who)):
+        return guard(svc.preview, user, body.container, body.current)
 
     @app.post("/api/worker/run")
     def worker(user: str = Depends(who)):

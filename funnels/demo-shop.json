@@ -1,7 +1,7 @@
 {
  "name": "Fernhill Goods (synthetic demo shop, served locally)",
  "consent": {
-  "click": "#accept"
+  "click": "#cb [data-choice=accept]"
  },
  "steps": [
   {
