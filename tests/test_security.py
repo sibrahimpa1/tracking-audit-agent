@@ -129,10 +129,10 @@ def test_slack_text_can_not_ping_the_channel():
 
 
 def test_page_data_can_not_break_out_of_the_script(tmp_path):
-    from trackaudit.site import build as site
-    cap = load_capture()
-    cap["steps"][0]["dataLayer"].append({"event": "</script><!--<script><img src=x onerror=alert(1)>"})
-    html = site(build(cap), tmp_path / "index.html", svc=False).read_text()
+    from trackaudit.site import build as site, payload
+    data = payload()
+    data["sessions"]["shop"]["EEA/accept"]["steps"][0]["dataLayer"].append({"event": "</script><!--<script><img src=x onerror=alert(1)>"})
+    html = site(tmp_path / "index.html", data).read_text()
     assert "<img src=x" not in html and html.count("</script>") == html.count("<script")
 
 

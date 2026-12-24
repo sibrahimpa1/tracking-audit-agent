@@ -124,10 +124,10 @@ def main(argv=None) -> int:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "report.json").write_text(json.dumps(rep, indent=1))
-    if args.site:  # pass --site "" to skip
+    if args.site and args.cmd == "demo":  # the site shows the recorded demo; pass --site "" to skip
         from .site import build as build_site
         site = Path(args.site)
-        build_site(rep, site / "index.html")
+        build_site(site / "index.html")
         shutil.copytree(ROOT / "shop", site / "shop", dirs_exist_ok=True)
         shutil.copytree(ROOT / "shop-fixed", site / "shop-fixed", dirs_exist_ok=True)
         print("site:", site / "index.html")

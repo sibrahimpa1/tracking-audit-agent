@@ -43,8 +43,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pytest playwright
-      - name: Any-site audit with Playwright (the runner's Google Chrome) over HTTP
-        run: python -m pytest -q -rs tests/test_sitewalk_live.py
+      - name: The app and an any-site audit in the runner's Google Chrome
+        run: python -m pytest -q -rs tests/test_app.py tests/test_sitewalk_live.py
 
   image:
     runs-on: ubuntu-latest

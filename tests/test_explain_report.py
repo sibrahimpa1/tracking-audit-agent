@@ -32,5 +32,5 @@ def test_funnel_and_checklist():
 def test_site(tmp_path):
     import re
     from trackaudit.site import build as site
-    html = site(build(load_capture()), tmp_path / "index.html").read_text()
-    assert "Demo on synthetic data" in html and not re.search(r'<script[^>]+src=', html)
+    html = site(tmp_path / "index.html").read_text()
+    assert "Demo data" in html and not re.search(r'<script[^>]+src=', html)

@@ -1,0 +1,163 @@
+"""The app in a browser: every view and old address renders, and the main flows do what they say.
+The browser part is skipped when Playwright or Chrome isn't installed."""
+import contextlib
+import copy
+import json
+import os
+import re
+
+import pytest
+
+from trackaudit.site import build, payload
+
+
+@pytest.fixture(scope="module")
+def data():
+    return payload()
+
+
+def test_nothing_is_loaded_from_elsewhere_and_only_known_scripts_run(tmp_path, data):
+    html = build(tmp_path / "index.html", data).read_text(encoding="utf-8")
+    csp = re.search(r'Content-Security-Policy" content="([^"]+)"', html).group(1)
+    assert "default-src 'none'" in csp and csp.count("'sha256-") == 2 and "unsafe-inline" not in csp.split("style-src")[0]
+    assert not re.search(r"<(script|link|img)[^>]+(src|href)=[\"']?(https?:)?//", html) and "/*DATA*/" not in html and "/*APP*/" not in html
+    assert "https://github.com/sibrahimpa1/tracking-audit-agent" in html and "Demo data" in html
+
+
+def test_captured_text_cannot_leave_the_data_block(tmp_path, data):
+    bad = copy.deepcopy(data)
+    bad["sessions"]["shop"]["EEA/accept"]["steps"][0]["title"] = "</script><script>alert(1)</script>"
+    html = build(tmp_path / "x.html", bad).read_text(encoding="utf-8")
+    assert "<script>alert(1)" not in html and html.count("</script>") == 3
+
+
+@contextlib.contextmanager
+def opened(path, width=1400, height=900):
+    pw = pytest.importorskip("playwright.sync_api")
+    from trackaudit import walker
+    try:
+        chrome = walker.find_chrome()
+    except walker.ChromeMissing:
+        pytest.skip("no Chrome")
+    with pw.sync_playwright() as p:
+        b = p.chromium.launch(executable_path=chrome, args=["--no-sandbox"] if os.environ.get("CHROME_NO_SANDBOX") == "1" else [])
+        try:
+            page, errors = b.new_page(viewport={"width": width, "height": height}), []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+            page.goto(path.as_uri())
+            yield page
+            assert not errors, errors
+        finally:
+            b.close()
+
+
+ROUTES = {"overview": "session", "findings": "session", "finding/F-03": "session", "finding/G-01": "container", "timeline": "session", "funnel": "session", "meta": "session", "checklist": "session",
+          "gtm": "container", "compare": "monitor", "monitoring": "monitor", "plan": "settings/plan", "admin": "settings/jobs", "session": "session", "consent": "consent", "container": "container",
+          "revenue": "revenue", "monitor": "monitor", "settings/access": "settings/access", "settings/integrations": "settings/integrations", "settings/audit": "settings/audit",
+          "settings/logs": "settings/logs", "settings/schedule": "settings/schedule", "nope": "session", "%E0%A4%A": "session", "container?edits=[{]": "container", "settings/constructor": "settings/plan"}
+
+
+@pytest.mark.parametrize("width,height", [(1400, 900), (1024, 768), (390, 844)])
+def test_every_address_opens_without_sideways_scroll(tmp_path, data, width, height):
+    with opened(build(tmp_path / "i.html", data), width, height) as page:
+        for old, new in ROUTES.items():
+            page.evaluate("h => { location.hash = h; }", old)
+            page.wait_for_function("n => location.hash.slice(1).split('?')[0] === n", arg=new, timeout=5000)
+            assert page.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0, (old, width)
+            assert len(page.inner_text("#app")) > 100, old
+
+
+def test_hostile_values_stay_text(tmp_path, data):
+    bad = copy.deepcopy(data)
+    evil = "<img src=x onerror=\"window.hit=1\">'\"&"
+    for s in bad["sessions"].values():
+        for p in (p for st in s["EEA/accept"]["steps"] for p in st["dataLayer"]):
+            p["page_title"] = evil
+            if p.get("event") == "view_item":
+                p["event"] = evil
+    for v in bad["containers"].values():
+        for t in v["containerVersion"]["tag"]:
+            t["name"] += evil
+    with opened(build(tmp_path / "i.html", bad)) as page:
+        for h in ("session", "session?list=issues", "consent", "container", "monitor", "revenue"):
+            page.evaluate("h => { location.hash = h; }", h)
+            page.wait_for_timeout(80)
+            for i in range(min(12, page.locator("tr.ev button").count())):
+                page.locator("tr.ev button").nth(i).evaluate("e => e.click()")
+        assert page.evaluate("window.hit === undefined") and page.query_selector("#app img") is None
+
+
+def read(download):
+    with open(download.value.path(), encoding="utf-8") as f:
+        return f.read()
+
+
+def go(page, address, wait):
+    page.evaluate("h => { location.hash = h; }", address)
+    page.wait_for_selector(wait)
+
+
+def test_session_and_container_flows(tmp_path, data):
+    with opened(build(tmp_path / "i.html", data)) as page:
+        text = lambda sel="#app": page.inner_text(sel)  # noqa: E731
+        # an old issue address opens the issue, in view
+        go(page, "finding/F-03", "tr.on")
+        assert "FH-10482" in text(".side") and page.evaluate("document.querySelector('tr.on').getBoundingClientRect().bottom < innerHeight")
+        # personal data is flagged and masked
+        page.locator("tr.ev:has-text('add_shipping_info') button").first.click()
+        assert "personal data" in text(".side").lower() and not re.search(r"\w@\w", text())
+        page.keyboard.press("ArrowDown")
+        assert page.locator("tr.on").count() == 1
+        page.fill("input[type=search]", "purchase")
+        assert page.evaluate("document.activeElement.type") == "search" and page.locator("tr.ev").count() >= 3
+        page.fill("input[type=search]", "zzz")
+        page.click("text=Clear the filters")
+        page.select_option("[data-on=choice]", "reject")
+        assert "sent without consent" in text("tbody").lower()
+        # fix, undo, redo, and open the same draft from its address
+        go(page, "container?base=40", ".verdict")
+        page.click("text=Fix all")
+        assert text(".verdict") == "Safe to publish" and "Problems 1" in text() and "Fix in the site" in text()  # the event nobody pushes
+        link = page.evaluate("location.hash")
+        page.click("text=Undo")
+        page.click("text=Redo")
+        assert page.evaluate("location.hash") == link
+        go(page, "monitor", ".gantt")
+        go(page, link, ".verdict")
+        assert text(".verdict") == "Safe to publish"
+        with page.expect_download() as d:
+            page.click("text=Download for GTM")
+        assert any(t.get("paused") for t in json.loads(read(d))["containerVersion"]["tag"])
+        # the agency release, opened as a file; then a file that is no container
+        go(page, "container?base=41", ".verdict.same")
+        (tmp_path / "42.json").write_text(json.dumps(data["containers"][42]))
+        (tmp_path / "bad.json").write_text('{"containerVersion": 3}')
+        page.set_input_files("input[type=file]", str(tmp_path / "42.json"))
+        page.wait_for_selector(".verdict.no")
+        page.set_input_files("input[type=file]", str(tmp_path / "bad.json"))
+        page.wait_for_function("document.getElementById('say').textContent.includes('not a GTM container')")
+        assert text(".verdict") == "Don't publish"
+
+
+def test_revenue_and_monitor_flows(tmp_path, data):
+    from trackaudit.service import demo_run
+    recon = demo_run().s.list("recon")
+    with opened(build(tmp_path / "i.html", data)) as page:
+        go(page, "revenue", ".bridge")
+        for tool in ("meta", "ga4"):
+            page.click(f"[data-act=tool][data-v={tool}]")
+            assert f"€{round(sum(r['ledger'][tool]['reported'] for r in recon) / 100):,}" in page.inner_text(".bridge tbody tr:last-child")
+        page.click("[data-k='cause-duplicate']")
+        n = int(re.search(r"Orders ([\d,]+)", page.inner_text(".block h2")).group(1).replace(",", ""))
+        with page.expect_download() as d:
+            page.click("[data-act=refunds]")
+        assert len(read(d).splitlines()) == n
+        with page.expect_download() as d:
+            page.click("[data-act=csv]")
+        assert len(read(d).splitlines()) == n + 1
+        page.click("[data-act=day][data-v='2']")
+        assert "No orders match" in page.inner_text("#app")
+        go(page, "monitor", ".gantt")
+        page.click("[data-k=rel-42]")
+        assert "agency copy" in page.inner_text(".side") and "Fri 4 Dec" in page.inner_text(".side")

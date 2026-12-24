@@ -147,7 +147,7 @@ class Service:
                 t = tickets.get(k)
                 if t is None or t["_status"] == "closed":
                     self.jobs.enqueue("ticket.sync", {"fp": k, "action": "reopen" if t else "open", "night": p["night"], "title": f["title"], "severity": f["severity"],
-                                                      "fix": f["fix"], "rule": f["rule"], "step": f["step"]}, key=f"ticket:{k}:{p['night']}")
+                                                      "fix": f["fix"], "detail": f["detail"], "rule": f["rule"], "step": f["step"]}, key=f"ticket:{k}:{p['night']}")
             for k, t in tickets.items():  # every ticket still open, not only last night's findings
                 if k not in found and t["_status"] != "closed":
                     self.jobs.enqueue("ticket.sync", {"fp": k, "action": "close", "night": p["night"]}, key=f"ticket:{k}:{p['night']}")
@@ -185,7 +185,7 @@ class Service:
         if action == "open":
             if t is None:  # the number is saved before Jira hears about it, so a retry reuses it
                 key = f"{self.s.setting('ticket_project')}-{self.s.next_number('ticket', 101)}"
-                t = {"fp": p["fp"], "key": key, "title": p["title"], "severity": p["severity"], "rule": p["rule"], "step": p["step"], "fix": p["fix"], "history": []}
+                t = {"fp": p["fp"], "key": key, "title": p["title"], "severity": p["severity"], "rule": p["rule"], "step": p["step"], "fix": p["fix"], "detail": p.get("detail", ""), "history": []}
                 self.s.put("ticket", p["fp"], t, status="filing")
                 t = self.s.get("ticket", p["fp"])
             self.adapters["Jira"].call("create", key=t["key"], summary=p["title"])
@@ -196,6 +196,8 @@ class Service:
             what = f"closed: the {p['night']} audit no longer sees it" if action == "close" else f"reopened: back in the {p['night']} audit"
         data = {k: v for k, v in t.items() if not k.startswith("_")}
         data["history"] = t["history"] + [{"at": self.s.clock(), "what": what}]
+        if action == "reopen":  # the same symptom can have another cause this time
+            data.update({k: p[k] for k in ("title", "severity", "fix", "detail") if k in p})
         with self.s.tx():
             self.s.put("ticket", p["fp"], data, status=status, expect_version=t["_version"])
             self.audit.record("system", f"ticket.{action}", f"ticket:{data['key']}", {"fp": p["fp"]})

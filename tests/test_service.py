@@ -142,3 +142,9 @@ def test_api():
     assert c.post("/api/tickets/nope/accept", json={"reason": "x", "until": "2027-01-01"}, headers=auth("ines")).status_code == 404
     assert c.get("/api/runs", headers=auth("kofi")).json()[0]["health"] == 37
     assert c.get("/api/health", headers=auth("kofi")).json()["audit"]["ok"]
+
+
+def test_a_reopened_ticket_names_the_new_cause():
+    from trackaudit.service import demo_run
+    t = demo_run().s.get("ticket", "duplicate_event:purchase:purchase")
+    assert "agency copy" in t["fix"] and "old thank-you" not in t["fix"]
