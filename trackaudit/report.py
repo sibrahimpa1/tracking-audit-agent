@@ -15,7 +15,8 @@ AREA = {"capi_dedup": "Meta pixel / CAPI", "gtm_duplicate_tag": "Tags", "gtm_pii
         "consent_leak": "Consent", "pii": "Data protection", "duplicate_event": "Triggers",
         "misnamed_event": "Events and triggers", "missing_event": "Tags", "missing_param": "Variables",
         "wrong_type": "Variables", "item_incomplete": "Data layer (site code)", "unplanned_param": "Variables",
-        "event_name_format": "Events and triggers"}
+        "event_name_format": "Events and triggers", "consent_signal": "Consent", "repeat_hit": "Tags", "meta_event_id": "Meta pixel / CAPI", "meta_consent": "Consent",
+        "value_mismatch": "Variables", "blocked": "Browser"}
 
 
 def funnel(capture: dict, plan: dict, findings: list) -> list:

@@ -93,7 +93,7 @@ def consent_from_gcs(gcs: str | None) -> str:
 def parse_ga4(url: str, body: str = "") -> list:
     """One request can carry several hits: the query string holds shared fields, each body line one hit."""
     shared = dict(parse_qsl(urlsplit(url).query))
-    lines = [l for l in (body or "").splitlines() if l.strip()] or [""]
+    lines = [l for l in re.split(r"\r\n|\r|\n", body or "") if l.strip()] or [""]
     hits = []
     for line in lines:
         fields = {**shared, **dict(parse_qsl(line))}

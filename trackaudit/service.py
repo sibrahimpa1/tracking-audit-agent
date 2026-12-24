@@ -24,6 +24,7 @@ import time
 
 from . import containers, demo_orders, gtm, ledger
 from .audit import ROOT, load_plan, redact
+from .har import audit_har
 from .platform.adapters import Mock
 from .platform.audit import Audit
 from .platform.auth import Forbidden, Roles
@@ -39,7 +40,7 @@ USERS = {"ines": {"name": "Ines Moreau", "role": "Analyst"}, "kofi": {"name": "K
          "hana": {"name": "Hana Sato", "role": "Marketing lead"}, "ravi": {"name": "Ravi Patel", "role": "Admin"}}
 PERMISSIONS = {
     "audit.run": ["Analyst", "Developer", "Admin"], "finding.accept": ["Analyst"], "recon.run": ["Analyst", "Admin"],
-    "errors.manage": ["Admin"], "settings.edit": ["Admin"], "worker.run": ["Admin"], "container.preview": ["Analyst", "Developer", "Admin"], "read": ["Analyst", "Developer", "Marketing lead", "Admin"],
+    "errors.manage": ["Admin"], "settings.edit": ["Admin"], "worker.run": ["Admin"], "container.preview": ["Analyst", "Developer", "Admin"], "recording.audit": ["Analyst", "Developer", "Admin"], "read": ["Analyst", "Developer", "Marketing lead", "Admin"],
 }
 DEFAULT_SETTINGS = {"audit_hour": 2, "recon_hour": 6, "recon_tolerance": 0.15, "alert_channel": "#tracking", "ticket_project": "FERN"}
 SETTING_CHECKS = {
@@ -300,6 +301,13 @@ class Service:
         self.audit.record(user, "container.previewed", (draft["containerVersion"].get("container") or {}).get("publicId"),
                           {"safe": out["safe"], "introduced": [f["key"] for f in out["introduced"]]}, USERS[user]["role"])
         return out
+
+    def audit_recording(self, user, har):
+        """A HAR file from any site. It can hold cookies and tokens, so only the outcome is logged."""
+        self._require(user, "recording.audit")
+        rep = audit_har(har)
+        self.audit.record(user, "recording.audited", rep["site"], {"health": rep["health"], "findings": len(rep["findings"])}, USERS[user]["role"])
+        return rep
 
     # ---------------------------------------------------------------- admin
     def error_action(self, user, job_id, what):

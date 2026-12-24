@@ -175,7 +175,7 @@ def audit(capture: dict, plan: dict | None = None) -> dict:
             renamed = len(ids) > 1
             add("duplicate_event", "critical", steps[0], ev, f"'{ev}' is sent {n} times for {tx}",
                 f"GA4 receives {n} hits for the order '{tx}'" + (f" under different IDs ({', '.join(ids)}), so it can't tell they are one order" if renamed else "")
-                + f". Its revenue is counted {n} times.",
+                + (f". Its revenue is counted {n} times." if renamed else f". GA4 can drop a web purchase that repeats an ID, but its exports and other tools may count it {n} times."),
                 f"Send {ev} once: " + (f"pause '{tags[-1]}' in GTM." if len(set(tags)) > 1 else "remove the second listener, and guard on transaction_id (cookie or sessionStorage)."),
                 {"transaction_id": raw, "count": n, **({"sent_as": ids} if ids else {}), **({"tags": tags} if tags else {})})
     found.sort(key=lambda f: (SEVERITY[f.severity], [s["step"] for s in capture["steps"]].index(f.step), f.rule))

@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  const T = globalThis.Tally, D = JSON.parse(document.getElementById("data").textContent);
+  const T = globalThis.Tally, H = globalThis.TallyHar, D = JSON.parse(document.getElementById("data").textContent);
   const app = document.getElementById("app");
 
   /* ---------------------------------------------------------------- small tools */
@@ -28,7 +28,7 @@
   /* ---------------------------------------------------------------- state and address */
   const VISITORS = Object.keys(D.mix).flatMap(r => Object.keys(D.mix[r]).map(c => `${r}/${c}`));
   const S = { night: D.nights.length - 1, visitor: "EEA/accept", list: "events", channel: "all", issues: false, q: "", pick: null, policy: Object.assign({}, D.policy), cell: null,
-    base: null, from: null, edits: [], redo: [], file: null, tool: "ga4", days: D.days.map(() => true), cause: null, oq: "", shown: 50, ticket: null, status: "all", metric: "health", open: false };
+    base: null, from: null, edits: [], redo: [], file: null, tool: "ga4", days: D.days.map(() => true), cause: null, oq: "", shown: 50, ticket: null, status: "all", metric: "health", open: false, har: null, lost: false, dialog: false, harError: "" };
   const VIEWS = ["overview", "session", "consent", "container", "revenue", "monitor", "settings"];
   const NAMES = { overview: "Overview", session: "Event flow", consent: "Consent", container: "Container", revenue: "Revenue", monitor: "Tickets", settings: "Settings" };
   const NAV = [["overview", "layout-dashboard"], ["session", "workflow"], ["consent", "cookie"], ["container", "boxes"], ["revenue", "wallet"], ["monitor", "list-checks"]];
@@ -51,8 +51,13 @@
     if ((q.has("night") || q.has("issue")) && D.nights[night]) S.night = night;
     if (VISITORS.includes(q.get("visitor"))) S.visitor = q.get("visitor");
     if (view === "session") {
+      if (q.get("from") === "sample") { if (!S.har || !S.har.sample) openRecording(D.sample, true); }
+      else if (q.get("from") === "file") S.lost = !S.har || S.har.sample;
+      else if (["night", "visitor", "issue"].some(k => q.has(k))) S.har = null;
+      if (q.get("from") !== "file") S.lost = false;
+      if (S.lost) S.har = null;
       if (q.has("list")) S.list = q.get("list") === "issues" ? "issues" : "events";
-      if (["push", "ga4", "meta", "all"].includes(q.get("channel"))) S.channel = q.get("channel");
+      if (["push", "ga4", "meta", "all"].includes(q.get("channel")) && !(S.har && q.get("channel") === "push")) S.channel = q.get("channel");
       if (q.has("q")) { S.q = q.get("q").slice(0, 80); S.list = "events"; S.pick = null; }
       if (q.has("issue")) { const f = issues().find(x => x.id === q.get("issue") || x.key === q.get("issue")); if (f) { S.pick = f.row || "issue:" + f.key; S.open = true; } }
     }
@@ -73,8 +78,8 @@
     const q = new URLSearchParams();
     let p = view;
     if (view === "session") {
-      q.set("night", S.night);
-      if (S.visitor !== "EEA/accept") q.set("visitor", S.visitor);
+      if (S.har || S.lost) q.set("from", S.har && S.har.sample ? "sample" : "file");
+      else { q.set("night", S.night); if (S.visitor !== "EEA/accept") q.set("visitor", S.visitor); }
       if (S.list === "issues") q.set("list", "issues");
       if (S.channel !== "all") q.set("channel", S.channel);
       if (S.q.trim()) q.set("q", S.q.trim());
@@ -142,7 +147,30 @@
     });
     return { rows, total };
   }
-  const model = () => { const cap = session(), found = findingsOf(night().shop, night().version, S.visitor); return Object.assign({ cap, found }, rowsOf(cap, found)); };
+  /* a recording from another site: only what left the browser is known, not what the page pushed */
+  function openRecording(har, sample) {
+    const cap = H.read(har, D.plan), found = H.check(cap, D.plan).findings.map(f => Object.assign(f, { key: `${T.keyOf(f)}:${f.id}`, causes: [], area: D.areas[f.rule] }));
+    S.har = Object.assign({ cap, found, sample }, recordedRows(cap, found));
+    Object.assign(S, { list: "events", channel: "all", q: "", pick: null, open: false, dialog: false, harError: "", lost: false });
+  }
+  function recordedRows(cap, found) {
+    const rows = [], EVERY = ["repeat_hit", "duplicate_event", "meta_consent", "meta_event_id", "blocked"];
+    cap.steps.forEach((s, n) => {
+      const from = s.start, to = s.start + s.end, row = (r, i, more) => Object.assign({ id: `${n}:${i}`, step: s.step, from, to, at: from + r.t, found: [] }, more);
+      rows.push({ id: "step:" + n, kind: "step", step: s.step, page: hide(s.title), from, to });
+      [...s.hits.map((h, i) => row(h, "g" + i, { kind: "ga4", vendor: "ga4", name: hide(h.en), consent: h.consent, ads: h.ads, tag: h.tid || "GA4", body: hide(Object.assign({ event: h.en }, h.params)) })),
+        ...s.pixel.map((x, i) => row(x, "m" + i, { kind: "meta", vendor: "meta", name: hide(x.event_name), tag: x.id ? `Pixel ${x.id}` : "Meta pixel", eventId: x.event_id, body: hide(Object.assign({ event_id: x.event_id }, x.params)) })),
+        ...s.blocked.map((b, i) => row(b, "b" + i, { kind: "held", vendor: b.vendor, name: hide(b.event), tag: VENDOR[b.vendor], blocked: true }))].sort((a, b) => a.at - b.at).forEach(r => rows.push(r));
+    });
+    found.forEach(f => {
+      const meta = /^meta_/.test(f.rule) || (f.rule === "pii" && !cap.steps.some(s => s.step === f.step && s.hits.some(h => hide(h.en) === f.event)));
+      const mine = rows.filter(r => r.found && r.step === f.step && r.name === f.event && r.kind === (f.rule === "blocked" ? "held" : meta ? "meta" : "ga4")), on = EVERY.includes(f.rule) ? mine : mine.slice(0, 1);
+      on.forEach(r => r.found.push(f));
+      f.row = on.length ? on[on.length - 1].id : null;
+    });
+    return { rows };
+  }
+  const model = () => { if (S.har) return S.har; const cap = session(), found = findingsOf(night().shop, night().version, S.visitor); return Object.assign({ cap, found }, rowsOf(cap, found)); };
   const issues = () => model().found;
 
   /* ---------------------------------------------------------------- the week */
@@ -158,7 +186,8 @@
   const seg = (key, now, items, label) => html`<div class="seg" role="group" aria-label="${label}">${items.map(([v, l, extra]) => html`<button type="button" data-act="${key}" data-v="${v}" aria-pressed="${String(v === now)}" data-k="${key}-${v}">${l}${extra || ""}</button>`)}</div>`;
   const closer = html`<button type="button" class="tool closer" data-act="close" data-k="closer" aria-label="Close details">${icon("x")}</button>`;
   const PAGE = { home: ["Home", "house"], product: ["Product", "package"], cart: ["Cart", "shopping-cart"], checkout: ["Checkout", "credit-card"], purchase: ["Thank you", "circle-check-big"] };
-  const pageName = s => own(PAGE, s) ? PAGE[s][0] : cap1(s), pageIcon = s => own(PAGE, s) ? PAGE[s][1] : "file-up";
+  const pageName = s => own(PAGE, s) ? PAGE[s][0] : cap1(s), pageIcon = s => own(PAGE, s) ? PAGE[s][1] : "globe";
+  const took = ms => ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
   const cap1 = s => s.charAt(0).toUpperCase() + s.slice(1);
   const shortNight = n => n.split(" ").slice(0, 2).join(" ");
   const nightSeg = () => seg("openNight", String(S.night), D.nights.map((n, i) => [String(i), shortNight(n.night), n.cause ? html`<i class="dot bad"></i>` : ""]), "Audit");
@@ -195,7 +224,7 @@
       ...(dup.length ? [["receipt-text", "warn", `${euro(dup.reduce((a, o) => a + (o[7].duplicate || 0), 0))} counted twice in GA4`, `${many(dup.length, "order")} can be refunded in GA4`, html`<a class="btn sm" href="#revenue?cause=duplicate">Review</a>`]] : []),
       ...(lint.length ? [["boxes", TONE[lint[0].severity], `${many(lint.length, "problem")} in GTM ${end.version}`, cap1(lint[0].title), html`<a class="btn sm" href="#container?base=${end.version}">Fix</a>`]] : []),
       ...D.tickets.filter(t => t.status === "accepted").map(t => ["clock", "", cap1(t.title), `Accepted until ${t.accepted.until}`, html`<button type="button" class="btn sm" data-act="ticket" data-v="${t.fp}">Review</button>`])];
-    return html`${head("Overview", `${D.site}, ${D.nights[0].night} to ${end.night}`, html`<a class="btn primary" href="#session?night=${n - 1}">${icon("workflow")}Open the latest audit</a>`)}
+    return html`${head("Overview", `${D.site}, ${D.nights[0].night} to ${end.night}`, html`${opener("Audit your own site")}<a class="btn primary" href="#session?night=${n - 1}">${icon("workflow")}Open the latest audit</a>`)}${dialog()}
       <section class="card trend"><div class="plot"><div class="plot-head"><div><div class="muted">${label}</div><div class="value big">${fmt(vals[n - 1])}</div></div><span class="legend">${icon("rocket")}GTM release</span></div>
         <div class="chart" role="group" aria-label="${label} by night">
           <div class="area">${ticks.map(t => html`<span class="tick" style="top:${(100 * Y(t) / 220).toFixed(2)}%">${fmt(Math.round(t))}</span>`)}<svg viewBox="0 0 700 220" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="fill" x1="0" x2="0" y1="0" y2="1"><stop stop-color="var(--acc)" stop-opacity=".3"/><stop offset="1" stop-color="var(--acc)" stop-opacity="0"/></linearGradient></defs>
@@ -222,32 +251,42 @@
         const kids = rows.filter(k => k.step === r.step && k.i === r.i && k.vendor === "ga4");
         return kids.length ? kids.forEach((k, n) => out.push({ src: r, hit: k, branch: n > 0, more: n < kids.length - 1 })) : out.push({ src: r });
       }
-      if (r.kind === "none") out.push({ src: r }); else if (r.vendor === "meta") out.push({ hit: r });
+      if (r.kind === "none") out.push({ src: r }); else if (r.vendor === "meta" || r.i === undefined) out.push({ hit: r });
     });
     out.forEach(l => { if (l.step) return; l.id = (l.src && (!l.hit || !l.hit.found.length) && l.src.found.length ? l.src : l.hit || l.src).id; l.found = [...new Set([...(l.hit ? l.hit.found : []), ...(l.src ? l.src.found : [])])].sort((a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity)); });
     return out;
   }
   function endOf(l) {
     if (l.found.length) return html`${badge(TONE[l.found[0].severity], short(l.found[0]), "x")}${l.found.length > 1 ? html`<span class="small muted">+${l.found.length - 1}</span>` : ""}`;
+    if (l.hit && l.hit.blocked) return badge("", "Blocked", "ban");
     if (l.hit && l.hit.kind === "held") return l.hit.lost ? badge("warn", "Held, though allowed", "ban") : badge("", "Held, no consent", "ban");
+    if (l.hit && S.har && l.hit.consent === "denied") return badge("", "Cookieless ping", "cookie");
     if (l.hit) return badge("good", `${VENDOR[l.hit.kind]} received`, "check");
     return own(D.plan.events, l.src.name) && l.src.name !== "page_view" ? badge("warn", "No tag fired", "x") : html`<span class="small muted">No tag needed</span>`;
   }
+  const opener = (label, primary) => html`<button type="button" class="btn ${primary ? "primary" : ""}" data-act="audit" data-k="audit">${icon("scan-search")}${label}</button>`;
   function sessionView() {
+    if (S.lost) return html`${head("Event flow", "Recording closed")}<div class="card empty tall">${icon("file-up")}<b>Open the file again</b><span>A recording isn't stored, so a reload closes it.</span><div class="acts">${opener("Open a recording", true)}<a class="btn" href="#session?night=${D.nights.length - 1}">Back to the demo</a></div></div>${dialog()}`;
     const m = model(), counts = T.countOf(m.found), of = k => m.rows.filter(r => r.kind === k).length, q = S.q.trim().toLowerCase();
     const has = r => r && (r.name.toLowerCase().includes(q) || (r.tag || "").toLowerCase().includes(q) || JSON.stringify(r.body || "").toLowerCase().includes(q));
     let lines = linesOf(m.rows).filter(l => l.step || ((S.channel === "all" || (S.channel === "push" ? l.src : l.hit && l.hit.vendor === S.channel)) && (!q || has(l.src) || has(l.hit))));
     lines = lines.filter((l, i) => !l.step || (lines[i + 1] && !lines[i + 1].step));
     if (!S.pick || !(m.rows.some(r => r.id === S.pick) || m.found.some(f => "issue:" + f.key === S.pick))) S.pick = (m.found.find(f => f.row) || {}).row || (m.rows[1] || {}).id;
     const h = T.health(counts);
-    return html`${head("Event flow", `GTM ${night().version} on ${night().night}`, nightSeg())}
+    return html`${S.har ? head("Event flow", `${S.har.cap.site}, ${many(S.har.cap.steps.length, "page")}${S.har.sample ? ", sample visit" : ""}`, html`${opener("Open another")}<a class="btn" href="#session?night=${D.nights.length - 1}" data-k="leave">${icon("x")}Close recording</a>`)
+      : head("Event flow", `GTM ${night().version} on ${night().night}`, html`${nightSeg()}${opener("Audit your own site")}`)}
       <section class="card stats"><div class="stat">${ring(h)}<div><span class="label">Health</span><b>${h}</b></div></div><div class="stat"><div><span class="label">Issues</span><span class="sevs">${m.found.length ? SEV.filter(s => counts[s]).map(s => badge(TONE[s], `${counts[s]} ${s}`)) : badge("good", "None", "check")}</span></div></div>
-        <div class="stat"><div><span class="label">GA4 hits</span><b>${of("ga4")}</b></div></div><div class="stat"><div><span class="label">Meta events</span><b>${of("meta")}</b></div></div><div class="stat"><div><span class="label">Held back</span><b>${of("held")}</b></div></div></section>
-      <div class="toolbar">${visitorSelects()}<span class="push"></span>${seg("list", S.list, [["events", "Flow"], ["issues", `Issues ${m.found.length}`]], "Show")}
-      ${S.list === "events" ? html`${seg("channel", S.channel, [["all", "All"], ["push", "Data layer"], ["ga4", "GA4"], ["meta", "Meta"]], "Channel")}
+        <div class="stat"><div><span class="label">GA4 hits</span><b>${of("ga4")}</b></div></div><div class="stat"><div><span class="label">Meta events</span><b>${of("meta")}</b></div></div><div class="stat"><div><span class="label">${S.har ? "Blocked" : "Held back"}</span><b>${of("held")}</b></div></div></section>
+      <div class="toolbar">${S.har ? "" : html`${visitorSelects()}<span class="push"></span>`}${seg("list", S.list, [["events", "Flow"], ["issues", `Issues ${m.found.length}`]], "Show")}
+      ${S.list === "events" ? html`${seg("channel", S.channel, [["all", "All"], ["push", "Data layer"], ["ga4", "GA4"], ["meta", "Meta"]].filter(x => !S.har || x[0] !== "push"), "Channel")}
       <span class="search">${icon("search")}<input class="field" type="search" data-on="q" data-k="q" value="${S.q}" placeholder="Event or value" aria-label="Search events"></span>` : html`<button type="button" class="btn" data-act="copyIssues">${icon("copy")}Copy as Markdown</button>`}</div>
-      <div class="split ${S.open ? "open" : ""}"><div class="pane">${S.list === "issues" ? issueTable(m.found) : flowTable(lines, m)}</div>${panel(inspector(m))}</div>`;
+      <div class="split ${S.open ? "open" : ""}"><div class="pane">${S.list === "issues" ? issueTable(m.found) : flowTable(lines, m)}</div>${panel(inspector(m))}</div>${dialog()}`;
   }
+  const dialog = () => !S.dialog ? "" : html`<dialog class="dlg" aria-labelledby="dlg-t"><header><span class="disc">${icon("scan-search")}</span><div class="grow"><h2 id="dlg-t">Audit your own site</h2><div class="small muted">The file stays in this browser.</div></div><button type="button" class="tool" data-act="shut" aria-label="Close">${icon("x")}</button></header>
+    <label class="drop" tabindex="0" role="button" data-act="open" data-k="drop">${icon("file-up")}<b>Choose a HAR file</b><small>or drop it here</small><input type="file" accept=".har,.json,application/json" data-on="har" hidden></label>
+    ${S.harError ? html`<div class="well crit" role="alert">${S.harError}</div>` : ""}
+    <ol class="how"><li><b>Open DevTools, Network</b><span>Tick Preserve log.</span></li><li><b>Buy something</b><span>Answer the banner and go through to the thank-you page.</span></li><li><b>Export HAR</b><span>The download arrow above the request list.</span></li></ol>
+    <button type="button" class="btn wide" data-act="sample">Try a sample visit</button></dialog>`;
   const panel = body => html`<button type="button" class="shade" data-act="close" tabindex="-1" aria-hidden="true"></button><aside class="card side" data-scroll="side" aria-label="Details">${body}</aside>`;
   function flowTable(lines, m) {
     if (!lines.length) return html`<div class="card empty">${icon("search")}<b>No events match</b><button type="button" class="btn sm" data-act="clear">Clear the filters</button></div>`;
@@ -262,7 +301,7 @@
           const on = r => r && r.id === S.pick, tone = l.found.length ? TONE[l.found[0].severity] || "warn" : l.hit && l.hit.kind === "held" ? l.hit.lost ? "warn" : "off" : l.hit ? "ok" : "none", src = l.src, name = src ? src.name : l.hit.name;
           const from = src || l.hit, first = src ? src.found.length ? TONE[src.found[0].severity] || "warn" : tone === "none" ? "" : "ok" : tone;
           return html`<tr class="ev ${tone} ${on(src) || on(l.hit) ? "on" : ""}" data-act="pick" data-v="${l.id}">
-            <td class="c-ev">${l.branch ? html`<span class="skip">${name}</span>` : html`<button type="button" class="node ${on(src) || (!src && on(l.hit)) ? "now" : ""}" data-act="pick" data-v="${from.id}" data-k="row-${from.id}" ${on(from) ? html`aria-current="true"` : ""}><span class="ico ${first}">${icon(from.kind === "none" ? "link-2-off" : src ? "braces" : "target")}</span><span><b>${name}</b><small>${from.kind === "none" ? "Never pushed" : `${Math.round(from.at - from.from)} ms`}</small></span></button>`}</td>
+            <td class="c-ev">${l.branch ? html`<span class="skip">${name}</span>` : html`<button type="button" class="node ${on(src) || (!src && on(l.hit)) ? "now" : ""}" data-act="pick" data-v="${from.id}" data-k="row-${from.id}" ${on(from) ? html`aria-current="true"` : ""}><span class="ico ${first}">${icon(from.kind === "none" ? "link-2-off" : src ? "braces" : "target")}</span><span><b>${name}</b><small>${from.kind === "none" ? "Never pushed" : took(from.at - from.from)}</small></span></button>`}</td>
             <td class="c-w"><i class="wire ${tone} ${l.branch ? "branch" : ""}"></i></td>
             <td class="c-tag">${l.hit ? html`<button type="button" class="node tag ${on(l.hit) ? "now" : ""}" data-act="pick" data-v="${l.hit.id}" data-k="${src ? "row-" + l.hit.id : "tag-" + l.hit.id}" ${src && on(l.hit) ? html`aria-current="true"` : ""}><span class="state ${tone}">${icon({ ok: "check", off: "pause" }[tone] || "x")}</span><span><b>${l.hit.tag || "Meta pixel"}</b></span></button>` : html`<span class="gap"></span>`}</td>
             <td class="c-w"><i class="wire ${tone}"></i></td><td class="c-end">${endOf(l)}</td></tr>`;
@@ -270,9 +309,14 @@
     });
   }
   const SHORT = { consent_leak: "Sent before consent", pii: "Personal data", duplicate_event: "Sent twice", misnamed_event: "Wrong name", missing_event: "Never fires", missing_param: "Missing parameter", wrong_type: "Wrong type", item_incomplete: "Incomplete item",
-    unplanned_param: "Not in the plan", event_name_format: "Invalid name", capi_dedup: "Counted twice", meta_consent: "Sent without consent" };
-  const short = f => SHORT[f.rule] || f.title;
+    unplanned_param: "Not in the plan", event_name_format: "Invalid name", capi_dedup: "Counted twice", meta_consent: "Sent without consent", consent_signal: "No consent state", repeat_hit: "Sent twice", meta_event_id: "No event ID", value_mismatch: "Values differ", blocked: "Blocked" };
+  const short = f => S.har && f.rule === "meta_consent" ? "No ad consent" : SHORT[f.rule] || f.title;
+  function recordedIssues(found) {
+    return html`<section class="card flush"><div class="card-head">${chip("triangle-alert", "Issues", found.length)}</div>${found.length ? html`<table><thead><tr><th>Issue</th><th>Severity</th><th class="hide-s">Area</th></tr></thead><tbody>${found.map(f => { const id = f.row || "issue:" + f.key; return html`<tr class="ev ${S.pick === id ? "on" : ""}" data-act="pick" data-v="${id}"><td><button type="button" class="link" data-act="pick" data-v="${id}" data-k="iss-${f.key}"><b>${cap1(f.title)}</b></button><span class="sub">${f.step}</span></td><td>${sev(f.severity)}</td><td class="hide-s">${f.area}</td></tr>`; })}</tbody></table>`
+      : html`<div class="empty">${icon("circle-check-big")}<b>No issues in this visit</b></div>`}</section>`;
+  }
   function issueTable(found) {
+    if (S.har) return recordedIssues(found);
     const lint = lintOf(night().shop, night().version), latest = D.nights[D.nights.length - 1], later = new Set(findingsOf(latest.shop, latest.version, S.visitor).map(f => f.key));
     const row = f => { const id = f.row || "issue:" + f.key; return html`<tr class="ev ${S.pick === id ? "on" : ""}" data-act="pick" data-v="${id}"><td><button type="button" class="link" data-act="pick" data-v="${id}" data-k="iss-${f.key}"><b>${cap1(f.title)}</b></button><span class="sub">${pageName(f.step)}, ${f.area}${f.ticket ? `, ${f.ticket.key}` : ""}</span></td>
       <td>${sev(f.severity)}</td><td class="hide-s">${S.night === D.nights.length - 1 ? badge("accent", "Open") : later.has(f.key) ? badge("warn", "Still open") : badge("good", "Fixed", "check")}</td></tr>`; };
@@ -286,7 +330,7 @@
     if (!r) return html`${top("triangle-alert", lone ? lone.event : "Nothing selected", lone ? pageName(lone.step) : "")}${found.map(finding)}`;
     const s = m.cap.steps.find(x => x.step === r.step), where = pageName(r.step).toLowerCase();
     return html`${top(r.kind === "none" ? "link-2-off" : r.kind === "push" ? "braces" : r.kind === "held" ? "ban" : r.vendor === "meta" ? "target" : "send", r.name, r.kind === "none" ? `Planned on the ${where} page` : `${r.kind === "held" ? "Held back from " + VENDOR[r.vendor] : VENDOR[r.kind]}, ${where} page`)}
-      ${found.map(finding)}${r.kind === "none" ? "" : r.kind === "held" ? html`<div class="well">${r.tag || "The Meta pixel"} waited for ${r.vendor === "ga4" ? "analytics" : "ad"} consent. ${r.lost ? "This region's rule allowed the event." : "This visitor hadn't given it."}</div>` : payload(r)}${trace(r, s, m)}`;
+      ${found.map(finding)}${r.kind === "none" || r.blocked ? "" : r.kind === "held" ? html`<div class="well">${r.tag || "The Meta pixel"} waited for ${r.vendor === "ga4" ? "analytics" : "ad"} consent. ${r.lost ? "This region's rule allowed the event." : "This visitor hadn't given it."}</div>` : payload(r)}${trace(r, s, m)}`;
   }
   /* a recorded explanation holds only for the fix it was written about */
   const wordsFor = (key, fix) => { const x = D.explanations[key]; return x && x.fix === fix ? x : {}; };
@@ -298,7 +342,7 @@
       ${f.ticket ? html`<a href="#monitor" data-act="ticket" data-v="${f.key}">${icon("list-checks")}<span>${f.ticket.key}, ${f.ticket.status}</span></a>` : ""}</div>` : ""}
       ${(x.problems || []).length ? html`<details><summary>Claude's wording was rejected</summary>${x.problems.join("; ")}</details>` : ""}</div>`;
   }
-  const show = v => v === undefined ? "" : typeof v === "string" ? v : JSON.stringify(v, null, 1).replace(/\n\s*/g, " ");
+  const show = v => v === undefined ? "" : v === null ? "none" : typeof v === "string" ? v : JSON.stringify(v, null, 1).replace(/\n\s*/g, " ");
   function payload(r) {
     const spec = r.kind !== "meta" && own(D.plan.events, r.name) ? D.plan.events[r.name] : null, lines = [], extra = new Set(D.plan.allowed_extra_params);
     const want = k => ({ string: "text", number: "number", currency: "currency code", items: "items" }[k] || k);
@@ -309,11 +353,12 @@
         const got = it && own(it, p); lines.push([`items[${i}].${p}`, got ? it[p] : undefined, want(D.plan.items_required[p]), !got || !T.typeOk(it[p], D.plan.items_required[p])]); }));
       lines.push([k, body[k], want(spec.params[k]), !ok]);
     });
-    keys.filter(k => !spec || !own(spec.params, k)).forEach(k => { const pii = /\*\*\*/.test(show(body[k])); lines.push([k, body[k], pii ? "personal data" : spec && !extra.has(k) ? "not in the plan" : "", pii || Boolean(spec && !extra.has(k) && k !== "consent")]); });
+    keys.filter(k => !spec || !own(spec.params, k)).forEach(k => { const pii = /\*\*\*/.test(show(body[k])); lines.push([k, body[k], pii ? "personal data" : spec && !S.har && !extra.has(k) ? "not in the plan" : "", pii || Boolean(spec && !S.har && !extra.has(k) && k !== "consent")]); });
     return html`<section><div class="sec"><h3>Payload</h3><button type="button" class="btn sm" data-act="copy" data-v="${JSON.stringify(body, null, 2)}">${icon("copy")}Copy</button></div>
       ${lines.length ? html`<dl class="kv">${lines.map(([k, v, w, bad]) => html`<div class="${bad ? "bad" : ""}"><dt>${k}</dt><dd>${v === undefined ? "missing" : typeof v === "string" && spec && w === "number" ? JSON.stringify(v) : show(v)}${bad && w ? html`<small>${v === undefined || w === "number" ? "should be " : ""}${w}</small>` : ""}</dd></div>`)}</dl>` : html`<p class="muted">No parameters.</p>`}</section>`;
   }
   function trace(r, s, m) {
+    if (S.har) return r.vendor === "ga4" && !r.blocked ? html`<section><h3>Consent sent with it</h3><dl class="kv"><div><dt>Analytics</dt><dd>${r.consent}</dd></div><div><dt>Ads</dt><dd>${r.ads}</dd></div></dl></section>` : "";
     const goto = (id, l) => html`<button type="button" class="link" data-act="pick" data-v="${id}">${l}</button>`, li = (tone, i, body) => html`<li><span class="state ${tone}">${icon(i)}</span><span>${body}</span></li>`;
     if (r.kind === "push") {
       const kids = m.rows.filter(x => x.step === r.step && x.i === r.i && x.vendor === "ga4"), planned = own(D.plan.events, r.name) || r.found.length;
@@ -531,10 +576,15 @@
     const opened = S.open && !render.open && drawer() && app.querySelector(".split.open .side");
     if (opened) { render.back = key; app.querySelector(".closer").focus(); }
     else { const k = render.open && !S.open && drawer() ? render.back : key, e = k && [...document.querySelectorAll("[data-k]")].find(x => x.dataset.k === k); if (e) { e.focus({ preventScroll: true }); if (sel !== null) e.setSelectionRange(sel, sel); } }
-    render.view = view; render.pick = S.pick + S.cell + S.ticket; render.open = S.open;
+    const d = app.querySelector("dialog");
+    if (d) { d.addEventListener("close", () => { if (S.dialog) ACT.shut(), render(); }); d.showModal(); if (S.harError) d.querySelector(".drop").focus(); }
+    else if (render.dialog) { const e = app.querySelector("[data-k=audit]"); if (e) e.focus({ preventScroll: true }); }
+    render.dialog = S.dialog; render.view = view; render.pick = S.pick + S.cell + S.ticket; render.open = S.open;
     write();
   }
   const ACT = {
+    audit: () => { S.dialog = true; S.harError = ""; }, shut: () => { S.dialog = false; S.harError = ""; },
+    sample: () => { S.dialog = false; if (view === "session") openRecording(D.sample, true); else { location.hash = "#session?from=sample"; return false; } },
     metric: v => { S.metric = v; }, status: v => { S.status = v; }, list: v => { S.list = v; }, channel: v => { S.channel = v; }, clear: () => { S.q = ""; S.channel = "all"; S.issues = false; },
     pick: v => { S.pick = v; S.open = true; }, close: () => { S.open = false; }, copy: v => { copyText(v); return false; },
     copyIssues: () => { copyText(issues().map(f => `- [ ] **${sevWord[f.severity]}** ${cap1(f.title)} (${f.step})\n  ${f.fix}${f.ticket ? ` ${f.ticket.key}` : ""}`).join("\n")); return false; },
@@ -549,7 +599,7 @@
     csv: () => { const c = col(); save("orders.csv", [["order", "time", "region", "consent", "value", "refunded", "counted", "difference", "causes"], ...filtered().map(o => [o[0], clock(o[1]), D.regions[Object.keys(D.regions)[o[3]]], D.choices[o[4]], (o[2] / 100).toFixed(2), o[5] ? "yes" : "no", o[c], (Object.values(o[c + 1]).reduce((a, x) => a + x, 0) / 100).toFixed(2), Object.keys(o[c + 1]).join(" + ")])].map(r => r.map(csvCell).join(",")).join("\n") + "\n", "text/csv"); return false; },
     refunds: () => { save("refunds.ndjson", filtered().flatMap(o => (o[11] ? o[10] : []).map(([tx, cents]) => JSON.stringify({ client_id: o[11], events: [{ name: "refund", params: { transaction_id: tx, currency: D.plan.currency, value: cents / 100 } }] }) + "\n")).join(""), "application/x-ndjson"); return false; },
     ticket: v => { S.ticket = v; S.open = true; if (view === "monitor") return; S.status = "all"; goTo = true; location.hash = "#monitor"; return false; }, openNight: v => {
-      S.night = Number(v); S.pick = S.cell = null; S.base = D.nights[v].version; S.from = S.file = null; S.edits = []; S.redo = [];
+      S.har = null; S.night = Number(v); S.pick = S.cell = null; S.base = D.nights[v].version; S.from = S.file = null; S.edits = []; S.redo = [];
       if (view !== "session" && view !== "consent") { location.hash = "#session?night=" + v; return false; }
     }
   };
@@ -558,8 +608,24 @@
     policy: e => { S.policy[e.dataset.r] = e.value; }, base: e => { S.base = Number(e.value); if (S.from === S.base) S.from = null; S.edits = []; S.redo = []; }, from: e => { S.file = e.value === "file" ? S.file : null; S.from = Number(e.value) || null; S.edits = []; S.redo = []; },
     listen: e => edit([{ do: "listen", trigger: e.dataset.t, event: e.value }]), gpc: e => edit([{ do: "gpc", on: e.checked }]),
     default: e => { const d = Object.assign({}, T.defaults(T.apply(start(), S.edits).containerVersion, e.dataset.r, false), { [e.dataset.s]: e.value }); edit([Object.assign({ do: "default", region: e.dataset.r }, d)]); },
-    file: e => { openFile(e.files[0]); return false; }
+    file: e => { openFile(e.files[0]); return false; }, har: e => { openHar(e.files[0]); return false; }
   };
+  async function openHar(f) {
+    if (!f) return;
+    const turn = openHar.turn = (openHar.turn || 0) + 1, label = app.querySelector(".drop b");
+    if (label) label.textContent = "Reading the file";
+    try {
+      if (f.size > 2e8) throw new H.NotHar("That file is larger than 200 MB. Record a shorter visit.");
+      let har;
+      try { har = JSON.parse((await f.text()).replace(/^\uFEFF/, "")); } catch (e) { throw new H.NotHar("That is not a HAR file."); }
+      if (turn !== openHar.turn) return;
+      openRecording(har, false);
+      if (view === "session") return render();
+      location.hash = "#session?from=file";
+    } catch (e) { if (turn !== openHar.turn) return; S.dialog = true; S.harError = e instanceof H.NotHar ? e.message : "That file could not be read."; if (!["session", "overview"].includes(view)) location.hash = "#overview"; else render(); }
+  }
+  addEventListener("dragover", ev => { if (ev.dataTransfer && [...ev.dataTransfer.types].includes("Files")) ev.preventDefault(); });
+  addEventListener("drop", ev => { const f = ev.dataTransfer && ev.dataTransfer.files[0]; if (!f) return; ev.preventDefault(); if (view === "container" && !/\.har$/i.test(f.name)) openFile(f); else openHar(f); });
   async function openFile(f) {
     if (!f) return;
     try {
@@ -571,6 +637,7 @@
     } catch (e) { say(e.message); }
   }
   document.addEventListener("click", ev => {
+    if (ev.target.tagName === "DIALOG") { ACT.shut(); return render(); }
     const menu = document.querySelector(".menu[open]");
     if (menu && !menu.contains(ev.target)) menu.open = false;
     const el = ev.target.closest("[data-act]");
@@ -582,12 +649,13 @@
   document.addEventListener("change", ev => { const f = ON[ev.target.dataset.on]; if (f && f(ev.target) !== false) render(); });
   document.addEventListener("input", ev => { const k = ev.target.dataset.on; if (k === "q" || k === "oq") { S[k] = ev.target.value; S.shown = 50; render(); } });
   document.addEventListener("keydown", ev => {
-    if (ev.key === "Tab" && S.open && drawer()) {
+    if (S.dialog && !(ev.target.dataset && ev.target.dataset.act === "open")) return;
+    if (ev.key === "Tab" && !S.dialog && S.open && drawer()) {
       const all = [...app.querySelectorAll(".split.open .side :is(a, button, summary, select)")], i = all.indexOf(document.activeElement);
       if (all.length && (i < 0 || (ev.shiftKey ? i === 0 : i === all.length - 1))) { ev.preventDefault(); all[ev.shiftKey ? all.length - 1 : 0].focus(); }
       return;
     }
-    if (ev.key === "Escape") { const m = document.querySelector(".menu[open]"); if (m) m.open = false; else if (S.open) { S.open = false; render(); } return; }
+    if (ev.key === "Escape" && !S.dialog) { const m = document.querySelector(".menu[open]"); if (m) m.open = false; else if (S.open) { S.open = false; render(); } return; }
     const b = ev.target;
     if (b.dataset && b.dataset.act === "open" && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); b.querySelector("input").click(); return; }
     if ((ev.key === "ArrowDown" || ev.key === "ArrowUp") && b.closest && b.closest("tr.ev")) {

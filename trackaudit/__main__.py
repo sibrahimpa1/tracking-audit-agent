@@ -1,6 +1,7 @@
 """python -m trackaudit demo           audit the recorded captures, print the fix list, build site/
 python -m trackaudit live [--base URL] capture the demo shop with headless Chrome first, then audit
 python -m trackaudit preview FILE      check a GTM container export before publishing it
+python -m trackaudit har FILE          audit a recording of any site, exported from the browser's DevTools
 python -m trackaudit reconcile --orders a.csv --ga4 b.csv
 python -m trackaudit token USER        make an API token"""
 from __future__ import annotations
@@ -66,6 +67,25 @@ def preview_file(args, ap) -> int:
     return 0 if r["safe"] else 1
 
 
+def har_file(args, ap) -> int:
+    """Exit code 1 when the visit has a critical problem."""
+    from .audit import load_plan
+    from .har import audit_har
+    if not args.target:
+        ap.error("har needs a file")
+    try:
+        rep = audit_har(json.loads(Path(args.target).read_text(encoding="utf-8-sig")), load_plan(Path(args.plan)) if args.plan else None)
+    except (OSError, ValueError) as e:
+        ap.error(f"{args.target}: " + ("that is not a HAR file" if isinstance(e, (json.JSONDecodeError, UnicodeDecodeError)) else str(e)))
+    print(f"{rep['site']}: {len(rep['steps'])} pages, tracking health {rep['health']}/100")
+    for f in rep["findings"]:
+        print(f"  {f['id']} {f['severity']:<8} {f['step']}  {f['title']}")
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "har-report.json").write_text(json.dumps(rep, indent=1, ensure_ascii=False), encoding="utf-8")
+    return 1 if rep["counts"]["critical"] else 0
+
+
 def reconcile_files(args, ap) -> int:
     from . import ledger
     if not args.orders or not (args.ga4 or args.meta):
@@ -92,8 +112,9 @@ def reconcile_files(args, ap) -> int:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="trackaudit")
-    ap.add_argument("cmd", choices=["demo", "live", "token", "preview", "reconcile"])
-    ap.add_argument("target", nargs="?", help="token: who it is for. preview: the container export to check")
+    ap.add_argument("cmd", choices=["demo", "live", "token", "preview", "har", "reconcile"])
+    ap.add_argument("target", nargs="?", help="token: who it is for. preview: the container export to check. har: the recording")
+    ap.add_argument("--plan", help="har: your own tracking plan, with page addresses as steps")
     ap.add_argument("--current", help="preview: the export that is live now")
     ap.add_argument("--sessions", help="preview: a capture to replay instead of the demo shop")
     ap.add_argument("--orders", help="reconcile: CSV with id, value[, region, analytics, ads, gpc, refunded, client_id]")
@@ -108,6 +129,8 @@ def main(argv=None) -> int:
         return token(args.target, ap)
     if args.cmd == "preview":
         return preview_file(args, ap)
+    if args.cmd == "har":
+        return har_file(args, ap)
     if args.cmd == "reconcile":
         return reconcile_files(args, ap)
     explainer = None

@@ -136,8 +136,69 @@ def test_session_and_container_flows(tmp_path, data):
         page.set_input_files("input[type=file]", str(tmp_path / "42.json"))
         page.wait_for_selector(".verdict.no")
         page.set_input_files("input[type=file]", str(tmp_path / "bad.json"))
-        page.wait_for_function("document.getElementById('say').textContent.includes('not a GTM container')")
+        page.wait_for_selector("#say:has-text('not a GTM container')")
         assert text(".verdict") == "Don't publish"
+
+
+def test_a_recording_from_another_site(tmp_path, data):
+    from conftest import ROOT
+    har = ROOT / "samples" / "fernhill.har"
+    with opened(build(tmp_path / "i.html", data)) as page:
+        text = lambda sel="#app": page.inner_text(sel)  # noqa: E731
+        go(page, "overview", ".trend")
+        # a file that is no recording says so and leaves the dialog open
+        (tmp_path / "bad.har").write_text("{}")
+        page.click("[data-act=audit]")
+        page.set_input_files("dialog input[type=file]", str(tmp_path / "bad.har"))
+        page.wait_for_selector("dialog [role=alert]")
+        assert "not a HAR file" in text("dialog")
+        page.keyboard.press("Escape")
+        page.wait_for_selector("dialog", state="detached")
+        assert page.evaluate("document.activeElement.dataset.k") == "audit"
+        # the real one opens in the event flow, with personal data masked
+        page.click("[data-act=audit]")
+        page.set_input_files("dialog input[type=file]", str(har))
+        page.wait_for_selector(".lane")
+        assert "fernhill.example, 5 pages" in text() and page.locator(".lane").count() == 5 and page.query_selector("[data-on=region]") is None
+        page.locator("tr.ev:has-text('Purchase')").first.locator("button").first.click()
+        assert "sent while ad consent was denied" in text(".side") and "no event ID" in text(".side")
+        page.click("[data-act=list][data-v=issues]")
+        assert page.locator("tr.ev").count() == 10 and not re.search(r"\w@\w", text())
+        # other pages leave it open, a reload can't keep it, and there is a way back
+        go(page, "consent", ".matrix")
+        go(page, "session", ".split")
+        assert "fernhill.example" in text()
+        page.reload()
+        assert "Open the file again" in text()
+        page.click("text=Back to the demo")
+        page.wait_for_selector("[data-on=region]")
+        go(page, "session?from=sample&list=issues", ".split")
+        assert "sample visit" in text() and page.locator("tr.ev").count() == 10
+
+
+def test_a_hostile_recording_stays_text_and_matches_the_service(tmp_path, data):
+    import json
+    from conftest import ROOT
+    from trackaudit.audit import load_plan
+    from trackaudit.har import audit_har
+    har = json.loads((ROOT / "samples" / "fernhill.har").read_text(encoding="utf-8"))
+    bad = "<img src=x onerror=window.hacked=1>" + "W" * 300
+    text = json.dumps(har).replace("Linen apron", bad).replace("en=view_cart", "en=%3Cimg%20src%3Dx%20onerror%3Dwindow.hacked%3D1%3E" + "W" * 80)
+    (tmp_path / "bad.har").write_text(text, encoding="utf-8")
+    want = audit_har(json.loads(text), load_plan())
+    with opened(build(tmp_path / "i.html", data)) as page:
+        go(page, "overview", ".trend")
+        page.click("[data-act=audit]")
+        page.set_input_files("dialog input[type=file]", str(tmp_path / "bad.har"))
+        page.wait_for_selector(".lane")
+        for width in (1400, 1024, 390):
+            page.set_viewport_size({"width": width, "height": 800})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        assert page.evaluate("window.hacked === undefined && !document.querySelector('#app img')")
+        page.set_viewport_size({"width": 1400, "height": 900})
+        page.click("[data-act=list][data-v=issues]")
+        shown = page.locator("tr.ev .link").all_inner_texts()
+        assert sorted(t.lower() for t in shown) == sorted(f["title"].lower() for f in want["findings"])
 
 
 def test_revenue_and_monitor_flows(tmp_path, data):

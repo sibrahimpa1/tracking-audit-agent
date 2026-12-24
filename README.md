@@ -11,12 +11,15 @@ An open-source MVP. The shop "Fernhill Goods", its orders and its containers are
 ## What it does
 
 - **Event flow.** What the site pushed, the tag that reacted and what GA4 or Meta received, page by page, with pass or fail on each path. Any step opens its payload next to the plan.
+- **Your own site.** Export a HAR file from the browser's DevTools after a test purchase and drop it on the page. Tally rebuilds the visit from the GA4 and Meta requests and finds pixels that fired after a refusal, hits sent twice, personal data in page addresses, and an order that GA4 and Meta got with different values. The file stays in the browser.
 - **Consent.** Visitors from the EEA, California and other US states, with every banner answer and Global Privacy Control. A leak is an event sent without permission. A loss is an event held back although the region's rule allowed it.
 - **Container.** Edit a GTM container, or open an export, and see the effect at once: issues fixed and introduced, leaks, and purchases per 100 orders. The draft downloads as a GTM import file.
 - **Revenue.** Every order matched to the purchases GA4 and Meta counted. The difference splits into causes that add up to the cent, and duplicates export as GA4 refund events.
 - **Tickets.** Nightly audits, tickets that close only when the problem is gone, and regressions traced to the GTM version that caused them.
 
 ![Each event from the site through its tag to GA4 or Meta](docs/screenshots/session.png)
+
+![A recorded visit (synthetic sample), page by page, with what went wrong](docs/screenshots/recording.png)
 
 ![A container change that would double purchases](docs/screenshots/container.png)
 
@@ -32,11 +35,12 @@ The audit needs only Python 3.9 or later.
 python -m trackaudit demo                 # audit the recordings and build site/
 python -m trackaudit live                 # record the demo shop in headless Chrome first
 python -m trackaudit preview new.json --current live.json          # exit code 1 if the change breaks something
+python -m trackaudit har samples/fernhill.har                      # audit a recording of any site; exit code 1 on a critical problem
 python -m trackaudit reconcile --orders orders.csv --ga4 ga4.csv   # one cause per difference
 python -m pytest -q                       # needs pytest; the browser tests also need playwright and Chrome
 ```
 
-To audit another site, describe its funnel in JSON (see `funnels/example.json`):
+For a recording, `--plan` takes your own tracking plan with page addresses as steps, and `POST /api/har` audits one over the API with the demo plan. To walk another site automatically, describe its funnel in JSON (see `funnels/example.json`):
 
 ```bash
 pip install playwright
@@ -70,6 +74,7 @@ site in Chrome → recording (pushes, clicks, consent) → replay through a cont
 
 - The API takes bearer tokens, stores only their SHA-256 and won't start without them. Four roles limit who can do what, and refusals go to a hash-chained audit log.
 - An audit opens only the shops on the operator's list, so the API can't be used to reach files or internal addresses.
+- A HAR file can hold cookies and tokens. Tally reads only the GA4 and Meta requests in it and stores none of it; the API logs the site, the score and the number of findings.
 - Personal data is masked before a finding is stored, sent to Slack or given to the model.
 - Jobs hold a lease. If a worker dies, another takes over, and a late result can't overwrite the new one.
 - The page loads nothing from other hosts, and its content policy allows only its own two scripts and the font inside the file. An export opened in the page stays in the browser.
@@ -94,8 +99,9 @@ A test checks that the audit finds these and nothing else. `shop-fixed/` has all
 
 ## Limits
 
-- The replay covers GA4 event and Google tags, custom HTML pixels, custom event and page triggers, data layer variables and consent settings. Anything else in a container is listed as not replayed.
+- The replay covers GA4 event and Google tags, custom HTML pixels, custom event and page triggers, data layer variables and consent settings. Anything else in a container is listed as not replayed, and a change that adds such a part is never called safe.
 - Consent is basic mode: a denied tag sends nothing. Cookieless pings are not modelled.
+- A HAR shows what left the browser, not the data layer or the server's events. It needs GA4 requests that end in `/g/collect`, on Google's address or your own. Whether ads were refused is read from the consent state in the GA4 hits around a pixel event, so a site without consent mode gets no verdict on that. The demo plan's parameters apply unless you pass your own.
 - The visitor mix and region rules are defaults for the demo. They are not legal advice.
 - The browser and Slack are connected. GTM, GA4, Meta, shop orders and Jira run as mocks in the demo and are off in the service until a client is added.
 

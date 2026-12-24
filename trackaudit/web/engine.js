@@ -328,7 +328,7 @@
       if (ids.length) evidence.sent_as = ids;
       if (tags.length) evidence.tags = tags;
       add("duplicate_event", "critical", steps[0], ev, `'${ev}' is sent ${n} times for ${tx}`,
-        `GA4 receives ${n} hits for the order '${tx}'${ids.length > 1 ? ` under different IDs (${ids.join(", ")}), so it can't tell they are one order` : ""}. Its revenue is counted ${n} times.`,
+        `GA4 receives ${n} hits for the order '${tx}'${ids.length > 1 ? ` under different IDs (${ids.join(", ")}), so it can't tell they are one order. Its revenue is counted ${n} times.` : `. GA4 can drop a web purchase that repeats an ID, but its exports and other tools may count it ${n} times.`}`,
         `Send ${ev} once: ${new Set(tags).size > 1 ? `pause '${tags[tags.length - 1]}' in GTM.` : "remove the second listener, and guard on transaction_id (cookie or sessionStorage)."}`, evidence);
     });
     const order = capture.steps.map(s => s.step);
@@ -443,6 +443,6 @@
     return Object.assign({ before, after }, r, { not_simulated, unchecked, safe: r.safe && !unchecked.length });
   }
 
-  const api = { createPage, simulate, received, unsupported, apply, diff, judge, allowed, audit, capi, lint, health, countOf, preview, redact, isPii, typeOk, triggerEvent, param, table, defaults, needs, keyOf, BadEdit };
+  const api = { createPage, simulate, received, unsupported, apply, diff, judge, allowed, audit, capi, lint, health, countOf, preview, redact, mask, isPii, typeOk, triggerEvent, param, table, defaults, needs, keyOf, BadEdit };
   if (typeof module === "object" && module.exports) module.exports = api; else root.Tally = api;
 })(typeof globalThis === "object" ? globalThis : this);

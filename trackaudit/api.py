@@ -67,12 +67,13 @@ class BodyLimit:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         limit = self.larger.get(scope["path"], self.limit)
-        body, more = b"", True
+        body, more = bytearray(), True
         while more:
             m = await receive()
             if m["type"] != "http.request":
                 return
-            body, more = body + m.get("body", b""), m.get("more_body", False)
+            body += m.get("body", b"")
+            more = m.get("more_body", False)
             if len(body) > limit:
                 return await JSONResponse({"detail": "Request body too large."}, 413)(scope, receive, send)
         sent = False
@@ -82,7 +83,7 @@ class BodyLimit:
             if sent:
                 return await receive()
             sent = True
-            return {"type": "http.request", "body": body, "more_body": False}
+            return {"type": "http.request", "body": bytes(body), "more_body": False}
         await self.app(scope, replay, send)
 
 
@@ -102,7 +103,7 @@ def make_app(svc, tokens=None, dev_auth=False):
 
     tokens = tokens or {}
     app = FastAPI(title="Tally", version="3.0")
-    app.add_middleware(BodyLimit, larger={"/api/preview": 5 * 1024 * 1024})
+    app.add_middleware(BodyLimit, larger={"/api/preview": 5 * 1024 * 1024, "/api/har": 25 * 1024 * 1024})
 
     @app.middleware("http")
     async def headers(request: Request, call_next):
@@ -197,6 +198,10 @@ def make_app(svc, tokens=None, dev_auth=False):
     @app.post("/api/preview")
     def preview(body: PreviewIn, user: str = Depends(who)):
         return guard(svc.preview, user, body.container, body.current)
+
+    @app.post("/api/har")
+    def har(body: dict, user: str = Depends(who)):
+        return guard(svc.audit_recording, user, body)
 
     @app.post("/api/worker/run")
     def worker(user: str = Depends(who)):

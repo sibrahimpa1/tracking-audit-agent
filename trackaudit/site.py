@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 
 from . import capi, consent, containers, gtm
-from .audit import load_plan
+from .audit import ROOT, load_plan
 from .explain import explain_all
 from .report import AREA, build as build_report
 
@@ -57,6 +57,7 @@ def payload() -> dict:
     clean = lambda d: {k: v for k, v in d.items() if not k.startswith("_")}  # noqa: E731
     return {
         "site": "Fernhill Goods", "plan": plan, "server": capi.load_server(), "areas": AREA,
+        "sample": json.loads((ROOT / "samples" / "fernhill.har").read_text(encoding="utf-8")),
         "containers": containers.versions(gtm.load()), "sessions": _sessions(), "explanations": _explanations(plan),
         "regions": consent.REGIONS, "choices": consent.CHOICES, "policy": consent.POLICY, "mix": consent.MIX,
         "nights": [{"night": r["night"], "at": hours(r["at"]), "shop": "shop" if NIGHTS[r["night"]] == "buggy" else "shop-fixed", "version": live_version(r["at"]),
@@ -78,6 +79,7 @@ def payload() -> dict:
 def build(out: Path, data: dict | None = None) -> Path:
     data = payload() if data is None else data
     engine, app = ((WEB / f).read_text(encoding="utf-8") for f in ("engine.js", "app.js"))
+    app = (WEB / "har.js").read_text(encoding="utf-8") + app
     sha = lambda s: "'sha256-" + base64.b64encode(hashlib.sha256(s.encode()).digest()).decode() + "'"  # noqa: E731
     csp = f"default-src 'none'; script-src {sha(engine)} {sha(app)}; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"
     html = (WEB / "app.html").read_text(encoding="utf-8")
