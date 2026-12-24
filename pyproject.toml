@@ -13,7 +13,7 @@ live = ["anthropic>=1,<2"]
 
 [tool.setuptools]
 packages = ["trackaudit", "trackaudit.platform"]
-package-data = {trackaudit = ["web/*"]}
+package-data = {trackaudit = ["web/*", "web/fonts/*"]}
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

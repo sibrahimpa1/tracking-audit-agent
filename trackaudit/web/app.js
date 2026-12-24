@@ -1,7 +1,7 @@
 (function () {
   "use strict";
   const T = globalThis.Tally, D = JSON.parse(document.getElementById("data").textContent);
-  const app = document.getElementById("app"), tapeEl = document.getElementById("tape");
+  const app = document.getElementById("app");
 
   /* ---------------------------------------------------------------- small tools */
   class Safe { constructor(s) { this.s = s; } toString() { return this.s; } }
@@ -16,8 +16,6 @@
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const say = t => { const el = document.getElementById("say"); el.textContent = t; clearTimeout(say.t); say.t = setTimeout(() => { el.textContent = ""; }, 2600); };
   const SEV = ["critical", "high", "medium", "low"], sevWord = { critical: "Critical", high: "High", medium: "Medium", low: "Low" };
-  const sev = s => html`<span class="sev ${s}">${sevWord[s]}</span>`;
-  const mark = k => html`<span class="mark ${k}"></span>`;
   function save(name, text, type) {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([text], { type }));
@@ -29,14 +27,15 @@
 
   /* ---------------------------------------------------------------- state and address */
   const VISITORS = Object.keys(D.mix).flatMap(r => Object.keys(D.mix[r]).map(c => `${r}/${c}`));
-  const S = { night: 0, visitor: "EEA/accept", list: "events", channel: "all", issues: false, q: "", pick: null, policy: Object.assign({}, D.policy), cell: null,
-    base: null, from: null, edits: [], redo: [], file: null, tool: "ga4", days: D.days.map(() => true), cause: null, oq: "", shown: 50, ticket: null, open: false };
-  const VIEWS = ["session", "consent", "container", "revenue", "monitor", "settings"];
-  const NAMES = { session: "Session", consent: "Consent", container: "Container", revenue: "Revenue", monitor: "Monitor", settings: "Settings" };
+  const S = { night: D.nights.length - 1, visitor: "EEA/accept", list: "events", channel: "all", issues: false, q: "", pick: null, policy: Object.assign({}, D.policy), cell: null,
+    base: null, from: null, edits: [], redo: [], file: null, tool: "ga4", days: D.days.map(() => true), cause: null, oq: "", shown: 50, ticket: null, status: "all", metric: "health", open: false };
+  const VIEWS = ["overview", "session", "consent", "container", "revenue", "monitor", "settings"];
+  const NAMES = { overview: "Overview", session: "Event flow", consent: "Consent", container: "Container", revenue: "Revenue", monitor: "Tickets", settings: "Settings" };
+  const NAV = [["overview", "layout-dashboard"], ["session", "workflow"], ["consent", "cookie"], ["container", "boxes"], ["revenue", "wallet"], ["monitor", "list-checks"]];
   /* addresses from before the redesign */
-  const OLD = { overview: "session", timeline: "session", funnel: "session", findings: "session?list=issues", checklist: "session?list=issues", meta: "session?channel=meta", gtm: "container?base=40",
+  const OLD = { timeline: "session", funnel: "session", findings: "session?list=issues", checklist: "session?list=issues", meta: "session?channel=meta", gtm: "container?base=40",
     compare: "monitor", monitoring: "monitor", admin: "settings/jobs", plan: "settings/plan" };
-  let view = "session", tab = "plan";
+  let view = "overview", tab = "plan";
   const versions = Object.keys(D.containers).map(Number);
 
   function read() {
@@ -46,15 +45,20 @@
     if (old) { S.night = 0; S.visitor = "EEA/accept"; h = old[1][0] === "G" ? "container?base=40" : `session?issue=${old[1]}`; history.replaceState(null, "", "#" + h); }
     else if (own(OLD, h)) { h = OLD[h]; history.replaceState(null, "", "#" + h); }
     const [path, query] = h.split(/\?(.*)/s), [v, sub] = path.split("/"), q = new URLSearchParams(query || "");
-    view = VIEWS.includes(v) ? v : "session";
+    view = VIEWS.includes(v) ? v : "overview";
     tab = own(TABS, sub || "") ? sub : "plan";
-    const night = Number(q.get("night"));
-    if (q.has("night") && D.nights[night]) S.night = night;
+    const night = q.has("issue") && !q.has("night") ? 0 : Number(q.get("night"));
+    if ((q.has("night") || q.has("issue")) && D.nights[night]) S.night = night;
     if (VISITORS.includes(q.get("visitor"))) S.visitor = q.get("visitor");
     if (view === "session") {
       if (q.has("list")) S.list = q.get("list") === "issues" ? "issues" : "events";
       if (["push", "ga4", "meta", "all"].includes(q.get("channel"))) S.channel = q.get("channel");
+      if (q.has("q")) { S.q = q.get("q").slice(0, 80); S.list = "events"; S.pick = null; }
       if (q.has("issue")) { const f = issues().find(x => x.id === q.get("issue") || x.key === q.get("issue")); if (f) { S.pick = f.row || "issue:" + f.key; S.open = true; } }
+    }
+    if (view === "revenue") {
+      if (["ga4", "meta"].includes(q.get("tool"))) S.tool = q.get("tool");
+      if (q.has("cause")) { S.cause = own(LABEL[S.tool], q.get("cause")) ? q.get("cause") : null; S.shown = 50; }
     }
     if (view === "container" && q.has("base")) {
       const base = Number(q.get("base")), from = q.get("from");
@@ -67,10 +71,14 @@
     const q = new URLSearchParams();
     let p = view;
     if (view === "session") {
-      if (S.night) q.set("night", S.night);
+      q.set("night", S.night);
       if (S.visitor !== "EEA/accept") q.set("visitor", S.visitor);
       if (S.list === "issues") q.set("list", "issues");
       if (S.channel !== "all") q.set("channel", S.channel);
+      if (S.q.trim()) q.set("q", S.q.trim());
+    } else if (view === "revenue") {
+      if (S.tool !== "ga4") q.set("tool", S.tool);
+      if (S.cause) q.set("cause", S.cause);
     } else if (view === "container") {
       q.set("base", base());
       if (S.file) q.set("from", "file"); else if (S.from) q.set("from", S.from);
@@ -106,15 +114,16 @@
 
   /* rows in the order things happened */
   function rowsOf(cap, found) {
-    const rows = [], total = cap.steps.reduce((a, s) => a + s.end, 0);
+    const rows = [], total = cap.steps.reduce((a, s) => a + s.end, 0), j = T.judge(cap, S.policy[cap.region]), lost = (v, s, e) => j[v].losses.some(x => x.step === s && x.event === e);
     let offset = 0;
     cap.steps.forEach(s => {
       rows.push({ id: "step:" + s.step, kind: "step", step: s.step, page: s.page, from: offset, to: offset + s.end });
       const at = t => offset + t, push = r => rows.push(Object.assign({ step: s.step, from: offset, to: offset + s.end, found: [] }, r));
       s.dataLayer.forEach((p, i) => {
         if (p.event) push({ id: `${s.step}:p${i}`, kind: "push", name: p.event, at: at(s.times[i]), consent: s.consent[i], i, body: T.redact(p, D.plan) });
-        s.hits.forEach((h, n) => { if (h.push === i) push({ id: `${s.step}:g${n}`, kind: "ga4", name: h.en, at: at(h.t), consent: h.consent, i, tag: h.tag, body: T.redact(Object.assign({ event: h.en }, h.params), D.plan), sub: true }); });
-        s.pixel.forEach((x, n) => { if (x.push === i) push({ id: `${s.step}:m${n}`, kind: "meta", name: x.event_name, at: at(x.t), consent: x.consent, i, eventId: x.event_id, body: Object.assign({ event_id: x.event_id }, x.params) }); });
+        s.hits.forEach((h, n) => { if (h.push === i) push({ id: `${s.step}:g${n}`, kind: "ga4", vendor: "ga4", name: h.en, at: at(h.t), consent: h.consent, i, tag: h.tag, body: T.redact(Object.assign({ event: h.en }, h.params), D.plan) }); });
+        s.pixel.forEach((x, n) => { if (x.push === i) push({ id: `${s.step}:m${n}`, kind: "meta", vendor: "meta", name: x.event_name, at: at(x.t), consent: x.consent, i, eventId: x.event_id, body: Object.assign({ event_id: x.event_id }, x.params) }); });
+        s.blocked.forEach((b, n) => { if (b.push === i) push({ id: `${s.step}:b${n}`, kind: "held", vendor: b.vendor, name: b.event, at: at(s.times[i]), i, tag: b.tag, lost: lost(b.vendor, s.step, b.event) }); });
       });
       found.filter(f => f.step === s.step && f.rule === "missing_event").forEach(f => push({ id: `${s.step}:n${f.event}`, kind: "none", name: f.event, at: offset + s.end }));
       offset += s.end;
@@ -131,84 +140,162 @@
   const model = () => { const cap = session(), found = findingsOf(night().shop, night().version, S.visitor); return Object.assign({ cap, found }, rowsOf(cap, found)); };
   const issues = () => model().found;
 
-  /* ---------------------------------------------------------------- session */
-  /* the week: health as a trace and GTM releases as flags. On Revenue it picks days, elsewhere it picks the audit */
+  /* ---------------------------------------------------------------- the week */
   const FIRST = 2, WEEK = 168, along = h => (100 * Math.max(0, Math.min(h - FIRST, WEEK)) / WEEK).toFixed(2) + "%";
-  function tape() {
-    const rev = view === "revenue", per = D.days.map((d, i) => books(D.orders.filter(o => dayOf(o) === i))), gap = b => Math.round(100 * (b.reported / b.net - 1)), step = v => v.map((y, i) => `${i ? "L" : "M"}${i * 100} ${y.toFixed(1)}H${(i + 1) * 100}`).join("");
-    const line = rev ? step(per.map(b => 16 - 18 * (b.reported / b.net - 1))) : step(D.nights.map(n => 30 - 0.3 * n.health));
-    return html`${D.nights.map((n, i) => { const g = gap(per[i]), [d, num] = n.night.split(" "), on = rev ? S.days[i] : i === (view === "container" ? D.nights.findIndex(x => x.version === base()) : S.night);
-      return html`<button type="button" class="n" data-act="${rev ? "day" : "openNight"}" data-v="${i}" data-k="tape-${i}" aria-pressed="${String(on && view !== "monitor" && view !== "settings")}" aria-label="${n.night}, ${rev ? `difference ${g}%` : `health ${n.health}`}"><span>${d}<i style="font-style:normal"> ${num}</i></span><b class="${rev ? Math.abs(g) > 15 ? "bad" : "" : n.cause ? "bad" : ""}">${rev ? (g > 0 ? "+" : g < 0 ? "−" : "") + Math.abs(g) + "%" : n.health}</b></button>`; })}
-      <svg viewBox="0 0 700 30" preserveAspectRatio="none" aria-hidden="true">${rev ? html`<path class="shop" d="M0 16H700"/>` : ""}<path d="${line}"/></svg>
-      ${D.releases.map(r => html`<button type="button" class="flag ${D.nights.some(n => n.cause === r.version) ? "bad" : ""}" style="left:${along(r.at)}" data-act="ticket" data-v="gtm:${r.version}" data-k="flag-${r.version}" aria-label="GTM ${r.version}, ${r.name}">${r.version}</button>`)}`;
-  }
-  const visitorSelects = () => { const [r, c] = S.visitor.split("/"); return html`<label>Visitor <select data-on="region" aria-label="Region">${Object.keys(D.mix).map(k => html`<option value="${k}" ${k === r ? "selected" : ""}>${D.regions[k]}</option>`)}</select></label>
-    <select data-on="choice" aria-label="Consent choice">${Object.keys(D.mix[r]).map(k => html`<option value="${k}" ${k === c ? "selected" : ""}>${D.choices[k]}</option>`)}</select>`; };
-  const seg = (key, now, items, label) => html`<div class="seg" role="group" aria-label="${label}">${items.map(([v, l]) => html`<button type="button" data-act="${key}" data-v="${v}" aria-pressed="${String(v === now)}" data-k="${key}-${v}">${l}</button>`)}</div>`;
-  const pct = (x, total) => (3 + 95 * x / total).toFixed(3) + "%", wide = (x, total) => (95 * x / total).toFixed(3) + "%";
 
-  function sessionView() {
-    const m = model(), counts = T.countOf(m.found), hits = m.rows.filter(r => r.kind === "ga4").length, px = m.rows.filter(r => r.kind === "meta").length;
-    const q = S.q.trim().toLowerCase();
-    let rows = m.rows.filter(r => r.kind === "step" || ((S.channel === "all" || r.kind === S.channel || (r.kind === "none" && S.channel === "push")) && (!S.issues || r.found.length) &&
-      (!q || r.name.toLowerCase().includes(q) || JSON.stringify(r.body || "").toLowerCase().includes(q))));
-    rows = rows.filter((r, i) => r.kind !== "step" || (rows[i + 1] && rows[i + 1].kind !== "step"));
-    if (!S.pick || !(m.rows.some(r => r.id === S.pick) || m.found.some(f => "issue:" + f.key === S.pick))) S.pick = (m.found.find(f => f.row) || {}).row || (m.rows[1] || {}).id;
-    const body = S.list === "issues" ? issueTable(m.found) : eventTable(rows, m.total);
-    return html`<h1 class="skip">Session</h1><div class="bar">${visitorSelects()}
-      <span class="push"></span>${seg("list", S.list, [["events", "Events"], ["issues", `Issues ${m.found.length}`]], "Show")}
-      ${S.list === "events" ? html`${seg("channel", S.channel, [["all", "All"], ["push", "Data layer"], ["ga4", "GA4"], ["meta", "Meta"]], "Channel")}
-      <input type="search" data-on="q" data-k="q" value="${S.q}" placeholder="Event or value" aria-label="Search events" size="14">` : html`<button type="button" class="btn" data-act="copyIssues">Copy as Markdown</button>`}</div>
-      <div class="facts"><span>Health <b>${T.health(counts)}</b></span>${SEV.filter(s => counts[s]).map(s => html`<span>${sev(s)} <b>${counts[s]}</b></span>`)}<span>GA4 hits <b>${hits}</b></span><span>Meta events <b>${px}</b></span><span>${(m.total / 1000).toFixed(1)} s over ${many(m.cap.steps.length, "page")}</span></div>
-      <div class="split sheet drawer ${S.open ? "open" : ""}"><div class="pane" data-scroll="list">${body}</div><aside class="side" data-scroll="side" aria-label="Details">${inspector(m)}</aside></div>`;
+  /* ---------------------------------------------------------------- parts every page uses */
+  const icon = n => html`<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+  const TONE = { critical: "bad", high: "high", medium: "warn", low: "" };
+  const badge = (tone, l, i) => html`<span class="badge ${tone}">${i ? icon(i) : ""}${l}</span>`;
+  const sev = s => badge(TONE[s], sevWord[s]);
+  const chip = (i, l, n) => html`<h2 class="chip"><span class="ico">${icon(i)}</span><span>${l}${n === undefined ? "" : html` <span class="n">${n}</span>`}</span></h2>`;
+  const head = (title, sub, actions) => html`<header class="head"><div class="grow"><h1>${title}</h1><p>${sub}</p></div>${actions || ""}</header>`;
+  const seg = (key, now, items, label) => html`<div class="seg" role="group" aria-label="${label}">${items.map(([v, l, extra]) => html`<button type="button" data-act="${key}" data-v="${v}" aria-pressed="${String(v === now)}" data-k="${key}-${v}">${l}${extra || ""}</button>`)}</div>`;
+  const closer = html`<button type="button" class="tool closer" data-act="close" data-k="closer" aria-label="Close details">${icon("x")}</button>`;
+  const PAGE = { home: ["Home", "house"], product: ["Product", "package"], cart: ["Cart", "shopping-cart"], checkout: ["Checkout", "credit-card"], purchase: ["Thank you", "circle-check-big"] };
+  const pageName = s => own(PAGE, s) ? PAGE[s][0] : cap1(s), pageIcon = s => own(PAGE, s) ? PAGE[s][1] : "file-up";
+  const cap1 = s => s.charAt(0).toUpperCase() + s.slice(1);
+  const shortNight = n => n.split(" ").slice(0, 2).join(" ");
+  const nightSeg = () => seg("openNight", String(S.night), D.nights.map((n, i) => [String(i), shortNight(n.night), n.cause ? html`<i class="dot bad"></i>` : ""]), "Audit");
+  const ring = v => html`<svg class="ring" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="18"/><circle class="v ${v < 50 ? "bad" : v < 80 ? "warn" : ""}" cx="22" cy="22" r="18" pathLength="100" stroke-dasharray="${Math.max(0, v - 4)} 100"/></svg>`;
+
+  /* a smooth line through the points that never overshoots them */
+  function curve(p) {
+    const n = p.length, d = [], m = [];
+    for (let i = 0; i < n - 1; i++) d.push((p[i + 1][1] - p[i][1]) / (p[i + 1][0] - p[i][0]));
+    for (let i = 0; i < n; i++) m.push(i === 0 ? d[0] : i === n - 1 ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : 2 / (1 / d[i - 1] + 1 / d[i]));
+    return p.map((q, i) => { if (!i) return `M${q[0]} ${q[1].toFixed(1)}`; const a = p[i - 1], h = (q[0] - a[0]) / 3; return `C${(a[0] + h).toFixed(1)} ${(a[1] + m[i - 1] * h).toFixed(1)} ${(q[0] - h).toFixed(1)} ${(q[1] - m[i] * h).toFixed(1)} ${q[0]} ${q[1].toFixed(1)}`; }).join("");
   }
-  function eventTable(rows, total) {
-    const ticks = []; for (let t = 0; t < total; t += 500) ticks.push(t);
-    if (!rows.length) return html`<p class="empty">No events match. <button type="button" class="link" data-act="clear">Clear the filters</button></p>`;
-    return html`<table class="wf stick"><thead><tr><th class="c-name">Event</th><th class="c-ch">Channel</th><th class="c-con">Consent</th><th class="c-iss">Issue</th><th class="c-wf"><div class="axis">${ticks.map(t => html`<span style="left:${pct(t, total)}">${t / 1000}${t ? "" : " s"}</span>`)}</div></th></tr></thead><tbody>
-      ${rows.map(r => {
-        const band = html`<i style="left:${pct(r.from, total)};width:${wide(r.to - r.from, total)}"></i>`;
-        if (r.kind === "step") return html`<tr class="step"><td class="c-name">${r.step[0].toUpperCase() + r.step.slice(1)}<span class="path">${r.page}</span></td><td class="c-ch"></td><td class="c-con"></td><td class="c-iss"></td><td class="c-wf"><div class="lane">${band}</div></td></tr>`;
-        const state = r.kind === "meta" || r.kind === "ga4" ? r.consent : r.kind === "push" ? r.consent.analytics_storage : "";
-        return html`<tr class="ev ${r.id === S.pick ? "on" : ""}" data-act="pick" data-v="${r.id}"><td class="c-name ${r.sub ? "sub" : ""}"><button type="button" class="rowbtn" data-k="row-${r.id}" ${r.id === S.pick ? html`aria-current="true"` : ""}>${mark(r.kind)}<span>${r.name}</span></button></td>
-          <td class="c-ch muted">${r.kind === "none" ? "Missing" : VENDOR[r.kind]}</td><td class="c-con ${r.kind !== "push" && state === "denied" ? "crit" : "muted"}">${state}</td>
-          <td class="c-iss">${r.found.length ? html`<span class="sev ${r.found[0].severity}"><span class="issue">${short(r.found[0])}</span></span>${r.found.length > 1 ? html` <span class="muted">+${r.found.length - 1}</span>` : ""}` : ""}</td>
-          <td class="c-wf"><div class="lane">${band}<span class="mark ${r.kind}" style="left:${pct(r.at, total)}"></span></div></td></tr>`;
-      })}</tbody></table>`;
+
+  /* ---------------------------------------------------------------- overview */
+  const seenOf = memo((shop, version, draft) => { const c = draft ? T.apply(D.containers[version], JSON.parse(draft)) : D.containers[version];
+    return Math.round(100 * VISITORS.filter(v => T.simulate(c, D.sessions[shop][v]).steps.some(s => s.hits.some(h => h.en === "purchase"))).reduce((a, v) => { const [r, k] = v.split("/"); return a + D.mix[r][k]; }, 0)); });
+  const gapOf = i => { const b = books(D.orders.filter(o => dayOf(o) === i), 6); return b.net ? Math.round(100 * (b.reported / b.net - 1)) : 0; };
+  const plus = (n, u) => (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n) + (u || "");
+  const METRICS = {
+    health: ["Tracking health", D.nights.map(n => n.health), v => String(v), [0, 100], v => v, "shield-check"],
+    issues: ["Open issues", D.nights.map(n => SEV.reduce((a, s) => a + n.counts[s], 0)), v => String(v), [0, 12], v => -v, "triangle-alert"],
+    seen: ["Orders GA4 sees", null, v => v + "%", [0, 100], v => v, "shopping-cart"],
+    gap: ["GA4 revenue against the shop", null, v => plus(v, "%"), [-40, 100], v => -Math.abs(v), "wallet"]
+  };
+  function overviewView() {
+    if (!METRICS.seen[1]) { METRICS.seen[1] = D.nights.map(n => seenOf(n.shop, n.version, "")); METRICS.gap[1] = D.nights.map((_, i) => gapOf(i)); }
+    const [label, vals, fmt, [lo, hi]] = METRICS[S.metric], n = vals.length, end = D.nights[n - 1], X = i => 50 + i * 100, Y = v => 200 - 190 * (v - lo) / (hi - lo), pts = vals.map((v, i) => [X(i), Y(v)]), line = curve(pts);
+    const ticks = [0, 1, 2, 3, 4].map(i => lo + (hi - lo) * i / 4), at = r => (100 * (X((r.at - FIRST) / 24)) / 700).toFixed(2) + "%";
+    const tile = k => { const [l, v, f, , good] = METRICS[k], d = v[n - 1] - v[0], up = good(v[n - 1]) - good(v[0]); return html`<button type="button" class="tile" data-act="metric" data-v="${k}" data-k="metric-${k}" aria-pressed="${String(k === S.metric)}"><span class="label">${l}</span><span class="row"><b class="value">${f(v[n - 1])}</b>${d ? badge(up > 0 ? "good" : up < 0 ? "bad" : "", plus(d, k === "gap" ? " pts" : k === "seen" ? " pts" : ""), d > 0 ? "arrow-up-right" : "arrow-down-right") : ""}</span></button>`; };
+    const edits = recover(end.version), p = T.preview(D.containers[end.version], T.apply(D.containers[end.version], edits), D.sessions[end.shop], D.plan, D.server, S.policy, D.mix), more = Math.round(p.after.purchases_per_100 - p.before.purchases_per_100);
+    const found = findingsOf(end.shop, end.version, "EEA/accept"), names = Object.keys(D.plan.events), dup = D.orders.filter(o => o[10].length), lint = lintOf(end.shop, end.version);
+    const todo = [
+      ...D.tickets.filter(t => t.status === "open").map(t => ["triangle-alert", TONE[t.severity], cap1(t.title), `${t.key}, ${pageName(t.step || t.fp.split(":")[1]).toLowerCase()} page`, html`<button type="button" class="btn sm" data-act="ticket" data-v="${t.fp}">Open ticket</button>`]),
+      ...(dup.length ? [["receipt-text", "warn", `${euro(dup.reduce((a, o) => a + (o[7].duplicate || 0), 0))} counted twice in GA4`, `${many(dup.length, "order")} can be refunded in GA4`, html`<a class="btn sm" href="#revenue?cause=duplicate">Review</a>`]] : []),
+      ...(lint.length ? [["boxes", TONE[lint[0].severity], `${many(lint.length, "problem")} in GTM ${end.version}`, cap1(lint[0].title), html`<a class="btn sm" href="#container?base=${end.version}">Fix</a>`]] : []),
+      ...D.tickets.filter(t => t.status === "accepted").map(t => ["clock", "", cap1(t.title), `Accepted until ${t.accepted.until}`, html`<button type="button" class="btn sm" data-act="ticket" data-v="${t.fp}">Review</button>`])];
+    return html`${head("Overview", `${D.site}, ${D.nights[0].night} to ${end.night}`, html`<a class="btn primary" href="#session?night=${n - 1}">${icon("workflow")}Open the latest audit</a>`)}
+      <section class="card trend"><div class="plot"><div class="plot-head"><div><div class="muted">${label}</div><div class="value big">${fmt(vals[n - 1])}</div></div><span class="legend">${icon("rocket")}GTM release</span></div>
+        <div class="chart" role="group" aria-label="${label} by night">
+          <div class="area">${ticks.map(t => html`<span class="tick" style="top:${(100 * Y(t) / 220).toFixed(2)}%">${fmt(Math.round(t))}</span>`)}<svg viewBox="0 0 700 220" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="fill" x1="0" x2="0" y1="0" y2="1"><stop stop-color="var(--acc)" stop-opacity=".3"/><stop offset="1" stop-color="var(--acc)" stop-opacity="0"/></linearGradient></defs>
+            ${ticks.map(t => html`<path class="gridline" d="M0 ${Y(t).toFixed(1)}H700"/>`)}<path d="${line}V200H50Z" fill="url(#fill)"/><path class="line" d="${line}"/></svg>
+          ${D.releases.map(r => html`<button type="button" class="flag ${D.nights.some(x => x.cause === r.version) ? "bad" : ""}" style="left:${at(r)}" data-act="ticket" data-v="gtm:${r.version}" aria-label="GTM ${r.version}, ${r.name}">${r.version}</button>`)}
+          ${vals.map((v, i) => html`<button type="button" class="pt ${i === n - 1 ? "on" : ""}" style="left:${(100 * X(i) / 700).toFixed(2)}%;--y:${(100 * Y(v) / 220).toFixed(2)}%" data-act="openNight" data-v="${i}" aria-label="${D.nights[i].night}, ${fmt(v)}"><i></i><b>${fmt(v)}</b></button>`)}</div>
+          <div class="days">${D.nights.map(x => html`<span>${shortNight(x.night)}</span>`)}</div></div></div>
+        <div class="tiles">${Object.keys(METRICS).map(tile)}</div></section>
+      <div class="grid g-side"><section class="card flush"><div class="card-head">${chip("list-checks", "Needs you", todo.length)}</div><div class="list">${todo.length ? todo.map(([i, tone, a, b, btn]) => html`<div><span class="disc ${tone}">${icon(i)}</span><div class="grow"><b>${a}</b><div class="small muted">${b}</div></div>${btn}</div>`) : html`<p class="empty">All quiet.</p>`}</div></section>
+      <section class="card hero"><span class="badge">${p.safe ? "Safe to publish" : "Needs a look"}</span><h2>Regional consent defaults</h2><p class="huge num">${plus(more)}</p><p>orders GA4 would see in every 100</p><a class="btn" href="#container?base=${end.version}&edits=${encodeURIComponent(JSON.stringify(edits))}">Preview the change${icon("arrow-right")}</a></section></div>
+      <section class="card flush"><div class="card-head">${chip("route", "Planned events", names.length)}<span class="small muted">${end.night}</span></div><div class="funnel">${run(end.shop, end.version, "EEA/accept").steps.map(s => { const mine = names.filter(e => D.plan.events[e].steps.includes(s.step)); return html`<div><div class="page"><span class="disc">${icon(pageIcon(s.step))}</span><b>${pageName(s.step)}</b></div>${mine.map(e => { const f = found.find(x => x.step === s.step && x.event === e); return html`<a class="evt ${f ? TONE[f.severity] : "ok"}" href="#session?night=${n - 1}&${f ? "issue=" + encodeURIComponent(f.key) : "q=" + e}">${icon(f ? "x" : "check")}<span>${e}${f ? html`<small>${short(f)}</small>` : ""}</span></a>`; })}</div>`; })}</div></section>`;
+  }
+
+  /* ---------------------------------------------------------------- event flow */
+  const visitorSelects = () => { const [r, c] = S.visitor.split("/"); return html`<label class="opt"><span>Visitor</span><select class="field" data-on="region" data-k="region" aria-label="Region">${Object.keys(D.mix).map(k => html`<option value="${k}" ${k === r ? "selected" : ""}>${D.regions[k]}</option>`)}</select></label>
+    <label class="opt"><span>Consent</span><select class="field" data-on="choice" data-k="choice" aria-label="Consent choice">${Object.keys(D.mix[r]).map(k => html`<option value="${k}" ${k === c ? "selected" : ""}>${D.choices[k]}</option>`)}</select></label>`; };
+
+  /* one line per path: what the site did, the tag that reacted, what the vendor received */
+  function linesOf(rows) {
+    const out = [];
+    rows.forEach(r => {
+      if (r.kind === "step") return out.push({ step: r });
+      if (r.kind === "push") {
+        const kids = rows.filter(k => k.step === r.step && k.i === r.i && k.vendor === "ga4");
+        return kids.length ? kids.forEach((k, n) => out.push({ src: r, hit: k, branch: n > 0, more: n < kids.length - 1 })) : out.push({ src: r });
+      }
+      if (r.kind === "none") out.push({ src: r }); else if (r.vendor === "meta") out.push({ hit: r });
+    });
+    out.forEach(l => { if (l.step) return; l.id = (l.src && (!l.hit || !l.hit.found.length) && l.src.found.length ? l.src : l.hit || l.src).id; l.found = [...new Set([...(l.hit ? l.hit.found : []), ...(l.src ? l.src.found : [])])].sort((a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity)); });
+    return out;
+  }
+  function endOf(l) {
+    if (l.found.length) return html`${badge(TONE[l.found[0].severity], short(l.found[0]), "x")}${l.found.length > 1 ? html`<span class="small muted">+${l.found.length - 1}</span>` : ""}`;
+    if (l.hit && l.hit.kind === "held") return l.hit.lost ? badge("warn", "Held, though allowed", "ban") : badge("", "Held, no consent", "ban");
+    if (l.hit) return badge("good", `${VENDOR[l.hit.kind]} received`, "check");
+    return own(D.plan.events, l.src.name) && l.src.name !== "page_view" ? badge("warn", "No tag fired", "x") : html`<span class="small muted">No tag needed</span>`;
+  }
+  function sessionView() {
+    const m = model(), counts = T.countOf(m.found), of = k => m.rows.filter(r => r.kind === k).length, q = S.q.trim().toLowerCase();
+    const has = r => r && (r.name.toLowerCase().includes(q) || (r.tag || "").toLowerCase().includes(q) || JSON.stringify(r.body || "").toLowerCase().includes(q));
+    let lines = linesOf(m.rows).filter(l => l.step || ((S.channel === "all" || (S.channel === "push" ? l.src : l.hit && l.hit.vendor === S.channel)) && (!q || has(l.src) || has(l.hit))));
+    lines = lines.filter((l, i) => !l.step || (lines[i + 1] && !lines[i + 1].step));
+    if (!S.pick || !(m.rows.some(r => r.id === S.pick) || m.found.some(f => "issue:" + f.key === S.pick))) S.pick = (m.found.find(f => f.row) || {}).row || (m.rows[1] || {}).id;
+    const h = T.health(counts);
+    return html`${head("Event flow", `GTM ${night().version} on ${night().night}`, nightSeg())}
+      <section class="card stats"><div class="stat">${ring(h)}<div><span class="label">Health</span><b>${h}</b></div></div><div class="stat"><div><span class="label">Issues</span><span class="sevs">${m.found.length ? SEV.filter(s => counts[s]).map(s => badge(TONE[s], `${counts[s]} ${s}`)) : badge("good", "None", "check")}</span></div></div>
+        <div class="stat"><div><span class="label">GA4 hits</span><b>${of("ga4")}</b></div></div><div class="stat"><div><span class="label">Meta events</span><b>${of("meta")}</b></div></div><div class="stat"><div><span class="label">Held back</span><b>${of("held")}</b></div></div></section>
+      <div class="toolbar">${visitorSelects()}<span class="push"></span>${seg("list", S.list, [["events", "Flow"], ["issues", `Issues ${m.found.length}`]], "Show")}
+      ${S.list === "events" ? html`${seg("channel", S.channel, [["all", "All"], ["push", "Data layer"], ["ga4", "GA4"], ["meta", "Meta"]], "Channel")}
+      <span class="search">${icon("search")}<input class="field" type="search" data-on="q" data-k="q" value="${S.q}" placeholder="Event or value" aria-label="Search events"></span>` : html`<button type="button" class="btn" data-act="copyIssues">${icon("copy")}Copy as Markdown</button>`}</div>
+      <div class="split ${S.open ? "open" : ""}"><div class="pane">${S.list === "issues" ? issueTable(m.found) : flowTable(lines, m)}</div>${panel(inspector(m))}</div>`;
+  }
+  const panel = body => html`<button type="button" class="shade" data-act="close" tabindex="-1" aria-hidden="true"></button><aside class="card side" data-scroll="side" aria-label="Details">${body}</aside>`;
+  function flowTable(lines, m) {
+    if (!lines.length) return html`<div class="card empty">${icon("search")}<b>No events match</b><button type="button" class="btn sm" data-act="clear">Clear the filters</button></div>`;
+    const groups = [];
+    lines.forEach(l => l.step ? groups.push({ step: l.step, lines: [] }) : groups[groups.length - 1].lines.push(l));
+    return groups.map(({ step: s, lines: ls }) => {
+      const span = s.to - s.from, mine = m.found.filter(f => f.step === s.step);
+      return html`<section class="card flush lane"><div class="card-head"><span class="disc">${icon(pageIcon(s.step))}</span><h2>${pageName(s.step)}<small>${s.page}</small></h2>
+        <span class="time" aria-hidden="true">${m.rows.filter(r => r.step === s.step && r.kind !== "step" && r.kind !== "none").map(r => html`<i class="${r.found.length ? TONE[r.found[0].severity] || "warn" : r.kind === "held" ? "off" : r.kind === "push" ? "src" : "ok"}" style="left:${(100 * (r.at - s.from) / (span || 1)).toFixed(1)}%"></i>`)}</span><span class="small muted num">${(span / 1000).toFixed(1)} s</span>
+        ${mine.length ? badge(TONE[mine[0].severity], many(mine.length, "issue")) : badge("good", "Clean", "check")}</div>
+        <table class="flow"><tbody>${ls.map(l => {
+          const on = r => r && r.id === S.pick, tone = l.found.length ? TONE[l.found[0].severity] || "warn" : l.hit && l.hit.kind === "held" ? l.hit.lost ? "warn" : "off" : l.hit ? "ok" : "none", src = l.src, name = src ? src.name : l.hit.name;
+          const from = src || l.hit, first = src ? src.found.length ? TONE[src.found[0].severity] || "warn" : tone === "none" ? "" : "ok" : tone;
+          return html`<tr class="ev ${tone} ${on(src) || on(l.hit) ? "on" : ""}" data-act="pick" data-v="${l.id}">
+            <td class="c-ev">${l.branch ? html`<span class="skip">${name}</span>` : html`<button type="button" class="node ${on(src) || (!src && on(l.hit)) ? "now" : ""}" data-act="pick" data-v="${from.id}" data-k="row-${from.id}" ${on(from) ? html`aria-current="true"` : ""}><span class="ico ${first}">${icon(from.kind === "none" ? "link-2-off" : src ? "braces" : "target")}</span><span><b>${name}</b><small>${from.kind === "none" ? "Never pushed" : `${Math.round(from.at - from.from)} ms`}</small></span></button>`}</td>
+            <td class="c-w"><i class="wire ${tone} ${l.branch ? "branch" : ""}"></i></td>
+            <td class="c-tag">${l.hit ? html`<button type="button" class="node tag ${on(l.hit) ? "now" : ""}" data-act="pick" data-v="${l.hit.id}" data-k="${src ? "row-" + l.hit.id : "tag-" + l.hit.id}" ${src && on(l.hit) ? html`aria-current="true"` : ""}><span class="state ${tone}">${icon({ ok: "check", off: "pause" }[tone] || "x")}</span><span><b>${l.hit.tag || "Meta pixel"}</b></span></button>` : html`<span class="gap"></span>`}</td>
+            <td class="c-w"><i class="wire ${tone}"></i></td><td class="c-end">${endOf(l)}</td></tr>`;
+        })}</tbody></table></section>`;
+    });
   }
   const SHORT = { consent_leak: "Sent before consent", pii: "Personal data", duplicate_event: "Sent twice", misnamed_event: "Wrong name", missing_event: "Never fires", missing_param: "Missing parameter", wrong_type: "Wrong type", item_incomplete: "Incomplete item",
-    unplanned_param: "Not in the plan", event_name_format: "Invalid name", capi_dedup: "Counted twice by Meta", meta_consent: "Sent without consent" };
+    unplanned_param: "Not in the plan", event_name_format: "Invalid name", capi_dedup: "Counted twice", meta_consent: "Sent without consent" };
   const short = f => SHORT[f.rule] || f.title;
-  const cap1 = s => s.charAt(0).toUpperCase() + s.slice(1);
   function issueTable(found) {
     const lint = lintOf(night().shop, night().version), latest = D.nights[D.nights.length - 1], later = new Set(findingsOf(latest.shop, latest.version, S.visitor).map(f => f.key));
-    const row = f => html`<tr class="ev ${S.pick === (f.row || "issue:" + f.key) ? "on" : ""}" data-act="pick" data-v="${f.row || "issue:" + f.key}"><td>${sev(f.severity)}</td><td><button type="button" class="link" data-k="iss-${f.key}">${cap1(f.title)}</button></td><td class="hide-s">${f.step}</td><td class="hide-s">${f.area}</td>
-      <td class="hide-s nowrap">${f.ticket ? f.ticket.key : ""}</td><td class="nowrap">${S.night === D.nights.length - 1 ? "Open" : later.has(f.key) ? "Still open" : html`<span class="good">Fixed</span>`}</td></tr>`;
-    return html`<table class="stick wfi"><thead><tr><th>Severity</th><th>Issue</th><th class="hide-s">Page</th><th class="hide-s">Where to fix</th><th class="hide-s">Ticket</th><th>By ${latest.night}</th></tr></thead><tbody>
-      ${found.length ? found.map(row) : html`<tr><td colspan="6">No issues for this visitor.</td></tr>`}</tbody></table>
-      <p style="padding:12px 20px"><a href="#container?base=${night().version}">${many(lint.length, "problem")} in GTM ${night().version}</a></p>`;
+    const row = f => { const id = f.row || "issue:" + f.key; return html`<tr class="ev ${S.pick === id ? "on" : ""}" data-act="pick" data-v="${id}"><td><button type="button" class="link" data-act="pick" data-v="${id}" data-k="iss-${f.key}"><b>${cap1(f.title)}</b></button><span class="sub">${pageName(f.step)}, ${f.area}${f.ticket ? `, ${f.ticket.key}` : ""}</span></td>
+      <td>${sev(f.severity)}</td><td class="hide-s">${S.night === D.nights.length - 1 ? badge("accent", "Open") : later.has(f.key) ? badge("warn", "Still open") : badge("good", "Fixed", "check")}</td></tr>`; };
+    return html`<section class="card flush"><div class="card-head">${chip("triangle-alert", "Issues", found.length)}<a class="end btn sm" href="#container?base=${night().version}">${many(lint.length, "problem")} in GTM ${night().version}</a></div>
+      ${found.length ? html`<table><thead><tr><th>Issue</th><th>Severity</th><th class="hide-s">By ${latest.night}</th></tr></thead><tbody>${found.map(row)}</tbody></table>` : html`<div class="empty">${icon("circle-check-big")}<b>No issues for this visitor</b></div>`}</section>`;
   }
 
   function inspector(m) {
     const r = m.rows.find(x => x.id === S.pick), lone = m.found.find(f => "issue:" + f.key === S.pick), found = r ? r.found || [] : lone ? [lone] : [];
-    const close = html`<button type="button" class="icon closer" data-act="close" aria-label="Close details"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 3l10 10M13 3 3 13" stroke="currentColor" stroke-width="1.6"/></svg></button>`;
-    if (!r) return html`<div class="trio"><div><header><h1>${lone ? lone.event : "Nothing selected"}</h1>${close}</header>${found.map(finding)}</div></div>`;
-    const s = m.cap.steps.find(x => x.step === r.step);
-    return html`<div class="trio"><div><header><h1 class="mono">${r.name}</h1>${close}</header><div class="meta-line">${r.kind === "none" ? "Planned event" : VENDOR[r.kind]} on ${r.step}${r.kind === "none" ? "" : `, ${Math.round(r.at - r.from)} ms`}</div>
-      ${found.map(finding)}</div><div>${r.kind === "none" ? html`<p class="muted">Nothing was sent.</p>` : payload(r)}</div><div>${trace(r, s, m)}</div></div>`;
+    const top = (i, name, sub) => html`<header><span class="disc">${icon(i)}</span><div class="grow"><h2>${name}</h2><div class="small muted">${sub}</div></div>${closer}</header>`;
+    if (!r) return html`${top("triangle-alert", lone ? lone.event : "Nothing selected", lone ? pageName(lone.step) : "")}${found.map(finding)}`;
+    const s = m.cap.steps.find(x => x.step === r.step), where = pageName(r.step).toLowerCase();
+    return html`${top(r.kind === "none" ? "link-2-off" : r.kind === "push" ? "braces" : r.kind === "held" ? "ban" : r.vendor === "meta" ? "target" : "send", r.name, r.kind === "none" ? `Planned on the ${where} page` : `${r.kind === "held" ? "Held back from " + VENDOR[r.vendor] : VENDOR[r.kind]}, ${where} page`)}
+      ${found.map(finding)}${r.kind === "none" ? "" : r.kind === "held" ? html`<div class="well">${r.tag || "The Meta pixel"} waited for ${r.vendor === "ga4" ? "analytics" : "ad"} consent. ${r.lost ? "This region's rule allowed the event." : "This visitor hadn't given it."}</div>` : payload(r)}${trace(r, s, m)}`;
   }
   /* a recorded explanation holds only for the fix it was written about */
   const wordsFor = (key, fix) => { const x = D.explanations[key]; return x && x.fix === fix ? x : {}; };
   function finding(f) {
     const x = wordsFor(f.key, f.fix);
-    return html`<div class="finding"><div class="sev ${f.severity}"><span class="t">${cap1(f.title)}</span></div><p>${x.text || f.detail}</p>
-      <dl><dt>Fix</dt><dd>${f.fix}</dd>${f.causes.map(g => html`<dt>Cause</dt><dd><a href="#container?base=${night().version}">${g.title}</a></dd>`)}
-      ${f.ticket ? html`<dt>Ticket</dt><dd><a href="#monitor" data-act="ticket" data-v="${f.key}">${f.ticket.key}</a>, ${f.ticket.status}</dd>` : ""}</dl>
+    return html`<div class="finding ${TONE[f.severity]}">${sev(f.severity)}<h3>${cap1(f.title)}</h3><p>${x.text || f.detail}</p>
+      <div class="fix"><span class="disc">${icon("wrench")}</span><p>${f.fix}</p></div>
+      ${f.causes.length || f.ticket ? html`<div class="links">${f.causes.map(g => html`<a href="#container?base=${night().version}">${icon("boxes")}<span>${cap1(g.title)}</span></a>`)}
+      ${f.ticket ? html`<a href="#monitor" data-act="ticket" data-v="${f.key}">${icon("list-checks")}<span>${f.ticket.key}, ${f.ticket.status}</span></a>` : ""}</div>` : ""}
       ${(x.problems || []).length ? html`<details><summary>Claude's wording was rejected</summary>${x.problems.join("; ")}</details>` : ""}</div>`;
   }
   const show = v => v === undefined ? "" : typeof v === "string" ? v : JSON.stringify(v, null, 1).replace(/\n\s*/g, " ");
   function payload(r) {
-    const spec = r.kind !== "meta" ? D.plan.events[r.name] : null, lines = [], extra = new Set(D.plan.allowed_extra_params);
+    const spec = r.kind !== "meta" && own(D.plan.events, r.name) ? D.plan.events[r.name] : null, lines = [], extra = new Set(D.plan.allowed_extra_params);
     const want = k => ({ string: "text", number: "number", currency: "currency code", items: "items" }[k] || k);
     const body = r.body, keys = Object.keys(body).filter(k => k !== "event");
     if (spec) Object.keys(spec.params).forEach(k => {
@@ -218,22 +305,21 @@
       lines.push([k, body[k], want(spec.params[k]), !ok]);
     });
     keys.filter(k => !spec || !own(spec.params, k)).forEach(k => { const pii = /\*\*\*/.test(show(body[k])); lines.push([k, body[k], pii ? "personal data" : spec && !extra.has(k) ? "not in the plan" : "", pii || Boolean(spec && !extra.has(k) && k !== "consent")]); });
-    return html`<section><h2>Payload <button type="button" class="btn small" data-act="copy" data-v="${JSON.stringify(body, null, 2)}">Copy</button></h2>
-      ${lines.length ? html`<table class="kv"><thead><tr><th>Key</th><th>Sent</th><th>${spec ? "Plan" : ""}</th></tr></thead><tbody>${lines.map(([k, v, w, bad]) => html`<tr class="${bad ? "bad" : ""}"><td>${k}</td><td>${v === undefined ? "missing" : typeof v === "string" && spec && w === "number" ? JSON.stringify(v) : show(v)}</td><td class="want">${w}</td></tr>`)}</tbody></table>` : html`<p class="muted">No parameters.</p>`}</section>`;
+    return html`<section><div class="sec"><h3>Payload</h3><button type="button" class="btn sm" data-act="copy" data-v="${JSON.stringify(body, null, 2)}">${icon("copy")}Copy</button></div>
+      ${lines.length ? html`<dl class="kv">${lines.map(([k, v, w, bad]) => html`<div class="${bad ? "bad" : ""}"><dt>${k}</dt><dd>${v === undefined ? "missing" : typeof v === "string" && spec && w === "number" ? JSON.stringify(v) : show(v)}${bad && w ? html`<small>${v === undefined || w === "number" ? "should be " : ""}${w}</small>` : ""}</dd></div>`)}</dl>` : html`<p class="muted">No parameters.</p>`}</section>`;
   }
   function trace(r, s, m) {
-    const goto = (id, l) => html`<button type="button" class="link mono" data-act="pick" data-v="${id}">${l}</button>`;
+    const goto = (id, l) => html`<button type="button" class="link" data-act="pick" data-v="${id}">${l}</button>`, li = (tone, i, body) => html`<li><span class="state ${tone}">${icon(i)}</span><span>${body}</span></li>`;
     if (r.kind === "push") {
-      const hits = m.rows.filter(x => x.step === r.step && x.i === r.i && x.kind === "ga4"), held = s.blocked.filter(b => b.push === r.i && b.vendor === "ga4"), planned = own(D.plan.events, r.name) || r.found.length;
-      const list = [...hits.map(h => html`<li>${mark("ga4")}<span>${h.tag} sent ${goto(h.id, h.name)}</span></li>`), ...held.map(b => html`<li>${mark("held")}<span>${b.tag} held back, no analytics consent</span></li>`)];
-      if (!list.length && !planned && !/^consent_/.test(r.name)) return "";
-      return html`<section><h2>Tags</h2><ul class="trace">${list.length ? list : html`<li class="muted">${r.name === "page_view" ? "The Google tag sends page_view on its own." : "No tag fired on this push."}</li>`}</ul></section>`;
+      const kids = m.rows.filter(x => x.step === r.step && x.i === r.i && x.vendor === "ga4"), planned = own(D.plan.events, r.name) || r.found.length;
+      if (!kids.length && !planned) return "";
+      return html`<section><h3>Tags</h3><ul class="trace">${kids.length ? kids.map(h => h.kind === "held" ? li("off", "pause", html`${h.tag} held back ${goto(h.id, h.name)}`) : li(h.found.length ? "bad" : "ok", h.found.length ? "x" : "check", html`${h.tag} sent ${goto(h.id, h.name)}`)) : li("off", "minus", r.name === "page_view" ? "The Google tag sends page_view on its own." : "No tag fired on this push.")}</ul></section>`;
     }
-    if (r.kind === "ga4") { const p = m.rows.find(x => x.step === r.step && x.i === r.i && x.kind === "push"); return html`<section><h2>Sent by</h2><ul class="trace"><li>${mark("push")}<span>${r.tag}${p ? html`, on ${goto(p.id, p.name)}` : ""}</span></li></ul></section>`; }
+    if (r.vendor === "ga4") { const p = m.rows.find(x => x.step === r.step && x.i === r.i && x.kind === "push"); return p ? html`<section><h3>Triggered by</h3><ul class="trace">${li("ok", "braces", goto(p.id, p.name))}</ul></section>` : ""; }
     if (r.kind === "meta") {
       if (!S.visitor.endsWith("/accept")) return "";
-      const x = T.capi(m.cap, D.server).rows.find(y => y.event === r.name && y.step === r.step && y.browser_id === r.eventId);
-      return x && html`<section><h2>Server event</h2><table class="kv"><tbody><tr><td>Pixel ID</td><td>${x.browser_id || "none"}</td></tr><tr class="${x.status === "counted twice" ? "bad" : ""}"><td>Server ID</td><td>${x.server_id || "none"}</td></tr><tr><td>Meta counts</td><td>${x.status === "counted twice" ? "2 events" : "1 event"}</td></tr></tbody></table></section>`;
+      const x = T.capi(m.cap, D.server).rows.find(y => y.event === r.name && y.step === r.step && y.browser_id === r.eventId), twice = x && x.status === "counted twice";
+      return x && html`<section><h3>Server event</h3><dl class="kv"><div><dt>Pixel ID</dt><dd>${x.browser_id || "none"}</dd></div><div class="${twice ? "bad" : ""}"><dt>Server ID</dt><dd>${x.server_id || "none"}</dd></div><div><dt>Meta counts</dt><dd>${twice ? "2 events" : "1 event"}</dd></div></dl></section>`;
     }
     return "";
   }
@@ -254,25 +340,25 @@
     });
     return out;
   }
-  const WORD = { sent: "Sent", leak: "Sent without permission", held: "Held back, as it should be", lost: "Held back, though allowed" };
+  const WORD = { sent: "Sent", leak: "Sent without permission", lost: "Held back, though allowed", held: "Held back, as it should be" };
+  const MARK = { sent: "check", leak: "x", lost: "ban", held: "minus" };
   function consentView() {
     const n = night(), every = VISITORS.map(v => { const cap = run(n.shop, n.version, v), p = S.policy[cap.region]; return { v, share: D.mix[cap.region][cap.choice], ga4: strokes(cap, "ga4", p), meta: strokes(cap, "meta", p) }; });
-    const has = (x, k) => [...x.ga4, ...x.meta].some(s => s.k === k), share = k => every.filter(x => has(x, k)).reduce((a, x) => a + x.share, 0);
-    const seen = c => Math.round(100 * every.filter(x => T.simulate(c, D.sessions[n.shop][x.v]).steps.some(s => s.hits.some(h => h.en === "purchase"))).reduce((a, x) => a + x.share, 0));
+    const has = (x, k) => [...x.ga4, ...x.meta].some(s => s.k === k), share = k => Math.round(100 * every.filter(x => has(x, k)).reduce((a, x) => a + x.share, 0)), edits = JSON.stringify(recover(n.version)), now = seenOf(n.shop, n.version, ""), then = seenOf(n.shop, n.version, edits);
     if (!S.cell) { const w = every.find(x => has(x, "leak")) || every.find(x => has(x, "lost")) || every[0]; S.cell = w.v + "|" + (w.meta.some(s => s.k === "leak") ? "meta" : "ga4"); }
-    const [cv, cw] = S.cell.split("|"), cur = every.find(x => x.v === cv);
-    const pages = session().steps.map(s => s.step), head = l => html`<b>${l}</b><div class="hd"><div class="pg">${pages.map(p => html`<span>${{ home: "Home", product: "Item", cart: "Cart", checkout: "Pay", purchase: "Done" }[p] || p}</span>`)}</div><span class="res"></span></div>`;
-    const cell = (x, w) => { const l = x[w].filter(s => s.k === "leak").length, o = x[w].filter(s => s.k === "lost").length; return html`<button type="button" class="cell" data-act="cell" data-v="${x.v}|${w}" data-k="cell-${x.v}-${w}" aria-pressed="${String(S.cell === x.v + "|" + w)}" aria-label="${D.choices[x.v.split("/")[1]]}, ${VENDOR[w]}">
-      <span class="pg ${w}-c" aria-hidden="true">${pages.map(p => html`<span>${x[w].filter(s => s.step === p).map(s => html`<b class="q ${s.k}"></b>`)}</span>`)}</span><span class="res">${l ? html`<span class="crit">${many(l, "leak")}</span>` : ""}${l && o ? ", " : ""}${o ? `${o} lost` : ""}${!l && !o ? html`<span class="muted">OK</span>` : ""}</span></button>`; };
-    return html`<h1 class="skip">Consent</h1><div class="bar"><span>GTM ${n.version}, ${n.night}</span><span class="push"></span><a class="btn main" href="#container?base=${n.version}&edits=${encodeURIComponent(JSON.stringify(recover(n.version)))}">Preview regional defaults</a></div>
-      <div class="facts"><span class="${share("leak") ? "alarm" : ""}">Buyers with a leak <b>${Math.round(100 * share("leak"))}%</b></span><span>Buyers with lost events <b>${Math.round(100 * share("lost"))}%</b></span><span>Orders GA4 sees <b>${seen(D.containers[n.version])}%</b>, with regional defaults <b>${seen(T.apply(D.containers[n.version], recover(n.version)))}%</b></span></div>
-      <div class="split sheet ${S.open ? "open" : ""}"><div class="pane" data-scroll="list"><table class="matrix stick"><thead><tr><th>Visitor</th><th class="num hide-s">Buyers</th><th style="width:38%">${head("GA4")}</th><th style="width:38%">${head("Meta")}</th></tr></thead><tbody>
-      ${Object.keys(D.regions).map(r => html`<tr class="region"><td colspan="4">${D.regions[r]}<label>Rule <select data-on="policy" data-r="${r}" data-k="pol-${r}">${[["opt-in", "Opt-in"], ["opt-out", "Opt-out"], ["notice", "Notice only"]].map(([v, l]) => html`<option value="${v}" ${S.policy[r] === v ? "selected" : ""}>${l}</option>`)}</select></label></td></tr>
-        ${every.filter(x => x.v.startsWith(r + "/")).map(x => html`<tr><td>${D.choices[x.v.split("/")[1]]}</td><td class="num hide-s">${(100 * x.share).toFixed(1)}%</td><td>${cell(x, "ga4")}</td><td>${cell(x, "meta")}</td></tr>`)}`)}</tbody></table>
-      <div class="key">${Object.keys(WORD).map(k => html`<span><b class="q ${k}"></b>${WORD[k]}</span>`)}</div></div>
-      <aside class="side" aria-label="Details"><header><h1>${D.choices[cv.split("/")[1]]}, ${VENDOR[cw]}</h1><button type="button" class="icon closer" data-act="close" aria-label="Close details">✕</button></header><div class="meta-line">${D.regions[cv.split("/")[0]]}</div>
-      <p><a class="btn small" href="#session?night=${S.night}&visitor=${cv}">Open session</a></p>
-      ${["leak", "lost", "sent", "held"].map(k => { const l = cur[cw].filter(s => s.k === k); return l.length ? html`<h3 class="${k === "leak" ? "crit" : ""}">${WORD[k]} (${l.length})</h3><ul class="list">${l.map(s => html`<li><code>${s.event}</code> <span class="muted">${s.step}</span></li>`)}</ul>` : ""; })}</aside></div>`;
+    const [cv, cw] = S.cell.split("|"), cur = every.find(x => x.v === cv), pages = session().steps.map(s => s.step);
+    const cell = (x, w) => { const l = x[w].filter(s => s.k === "leak").length, o = x[w].filter(s => s.k === "lost").length; return html`<button type="button" class="cell" data-act="cell" data-v="${x.v}|${w}" data-k="cell-${x.v}-${w}" aria-pressed="${String(S.cell === x.v + "|" + w)}" aria-label="${D.choices[x.v.split("/")[1]]}, ${VENDOR[w]}, ${l ? many(l, "leak") : o ? `${o} lost` : "OK"}">
+      <span class="pgs" aria-hidden="true">${pages.map(p => { const k = ["leak", "lost", "sent", "held"].find(z => x[w].some(s => s.step === p && s.k === z)); return html`<i class="q ${k || ""}" title="${pageName(p)}">${k ? icon(MARK[k]) : ""}</i>`; })}</span>${l ? badge("bad", many(l, "leak")) : o ? badge("warn", `${o} lost`) : badge("good", "OK")}</button>`; };
+    return html`${head("Consent", `GTM ${n.version} on ${n.night}`, nightSeg())}
+      <div class="grid g3"><div class="card kpi"><div class="label"><i class="dot ${share("leak") ? "bad" : ""}"></i>Buyers with a leak</div><div class="row"><b class="value">${share("leak")}%</b>${share("leak") ? badge("bad", "Sent without permission") : badge("good", "None", "check")}</div></div>
+      <div class="card kpi"><div class="label"><i class="dot ${share("lost") ? "warn" : ""}"></i>Buyers with lost events</div><div class="row"><b class="value">${share("lost")}%</b>${share("lost") ? badge("warn", "Allowed but held back") : badge("good", "None", "check")}</div></div>
+      <div class="card hero slim"><div><div class="label">Orders GA4 sees with regional defaults</div><b class="value">${now}%${then !== now ? html` ${icon("arrow-right")} ${then}%` : ""}</b></div><a class="btn" href="#container?base=${n.version}&edits=${encodeURIComponent(edits)}">Preview${icon("arrow-right")}</a></div></div>
+      <div class="split ${S.open ? "open" : ""}"><div class="pane">${Object.keys(D.regions).map(r => html`<section class="card flush"><div class="card-head"><h2>${D.regions[r]}</h2><label class="opt end"><span>Rule</span><select class="field" data-on="policy" data-r="${r}" data-k="pol-${r}">${[["opt-in", "Opt-in"], ["opt-out", "Opt-out"], ["notice", "Notice only"]].map(([v, l]) => html`<option value="${v}" ${S.policy[r] === v ? "selected" : ""}>${l}</option>`)}</select></label></div>
+        <table class="matrix"><thead><tr><th>Visitor</th><th>GA4</th><th>Meta</th></tr></thead><tbody>${every.filter(x => x.v.startsWith(r + "/")).map(x => html`<tr><td><b>${D.choices[x.v.split("/")[1]]}</b><span class="sub">${(100 * x.share).toFixed(1)}% of buyers</span></td><td>${cell(x, "ga4")}</td><td>${cell(x, "meta")}</td></tr>`)}</tbody></table></section>`)}
+      <div class="key">${Object.keys(WORD).map(k => html`<span><i class="q ${k}">${icon(MARK[k])}</i>${WORD[k]}</span>`)}</div></div>
+      ${panel(html`<header><span class="disc">${icon("cookie")}</span><div class="grow"><h2>${D.choices[cv.split("/")[1]]}, ${VENDOR[cw]}</h2><div class="small muted">${D.regions[cv.split("/")[0]]}</div></div>${closer}</header>
+      <a class="btn wide" href="#session?night=${S.night}&visitor=${cv}">${icon("workflow")}Open the event flow</a>
+      ${["leak", "lost", "sent", "held"].map(k => { const l = cur[cw].filter(s => s.k === k); return l.length ? html`<section><h3>${WORD[k]} <span class="muted">${l.length}</span></h3><ul class="trace">${l.map(s => html`<li><i class="q ${k}">${icon(MARK[k])}</i><span>${s.event}</span><span class="small muted end">${pageName(s.step)}</span></li>`)}</ul></section>` : ""; })}`)}</div>`;
   }
   /* defaults that follow each region's rule */
   const recover = v => Object.keys(D.regions).filter(r => S.policy[r] !== "opt-in").map(r => ({ do: "default", region: r, analytics_storage: "granted", ad_storage: "granted" })).concat({ do: "gpc", on: true })
@@ -293,6 +379,7 @@
     return null;
   }
   const STATUS = { NEEDED: "Waits for consent", NOT_NEEDED: "Ignores consent", NOT_SET: "" };
+  const BUILTIN = { "2147479553": "All pages", "2147479572": "Consent start", "2147479573": "Initialization" };
   function containerView() {
     const from = D.containers[base()], draft = T.apply(start(), S.edits), sessions = D.sessions[shopOf(base())];
     const p = T.preview(from, draft, sessions, D.plan, D.server, S.policy, D.mix), changes = T.diff(from, draft), lint = T.lint(draft, sessions["EEA/accept"], D.plan), cv = draft.containerVersion;
@@ -300,37 +387,38 @@
     const src = S.file ? "file" : String(S.from || "");
     const pushed = [...new Set(sessions["EEA/accept"].steps.flatMap(s => s.dataLayer.map(x => x.event)).filter(e => e && !/^(gtm\.|consent_)/.test(e)))];
     const defs = r => T.defaults(cv, r, false), gpc = cv.tag.some(t => t.type === "cvt_consent_default" && T.param(t, "honourGpc") === "true");
-    const delta = (l, a, b, better, f) => html`<tr><th>${l}</th><td class="num">${f ? f(a) : a}</td><td class="num ${a === b ? "" : (better === "up" ? b > a : better === "down" ? b < a : null) === null ? "" : (better === "up" ? b > a : b < a) ? "good" : "crit"}"><b>${f ? f(b) : b}</b></td></tr>`;
-    const li = (t, xs) => xs.length ? html`<h3>${t} (${xs.length})</h3><ul class="list">${xs}</ul>` : "";
+    const delta = (l, a, b, better, f) => html`<tr><th scope="row">${l}</th><td class="r muted">${f ? f(a) : a}</td><td class="r"><b class="${a === b || !better ? "" : (better === "up" ? b > a : b < a) ? "good" : "crit"}">${f ? f(b) : b}</b></td></tr>`;
+    const li = (t, tone, i, xs) => xs.length ? html`<section><h3>${t} <span class="muted">${xs.length}</span></h3><ul class="trace">${xs.map(x => html`<li><span class="state ${tone}">${icon(i)}</span><span>${x}</span></li>`)}</ul></section>` : "";
     const leakRows = [...p.new_leaks.reduce((m, x) => { const k = x.visitor + "|" + x.vendor; return m.set(k, (m.get(k) || []).concat(x.event)); }, new Map())];
     const before = p.before.hits.map(h => h.slice(0, 3).join("|")), after = p.after.hits.map(h => h.slice(0, 3).join("|")), minus = (a, b) => { const r = b.slice(); return a.filter(x => { const i = r.indexOf(x); if (i < 0) return true; r.splice(i, 1); return false; }); };
-    const hitRow = (x, s) => { const [step, en, tag] = x.split("|"); return html`<li>${s} <code>${en}</code> <span class="muted">${step}, ${tag}</span></li>`; };
-    return html`<h1 class="skip">Container</h1><div class="bar"><label>Live <select data-on="base" data-k="base">${versions.map(v => html`<option value="${v}" ${v === base() ? "selected" : ""}>GTM ${v}</option>`)}</select></label>
-      <label>Proposed <select data-on="from" data-k="from"><option value="" ${src === "" ? "selected" : ""}>Edit the live version</option>${versions.filter(v => v !== base()).map(v => html`<option value="${v}" ${src === String(v) ? "selected" : ""}>GTM ${v}${(D.releases.find(r => r.version === v) || {}).name ? ", " + D.releases.find(r => r.version === v).name : ""}</option>`)}${S.file ? html`<option value="file" selected>${S.file.name}</option>` : ""}</select></label>
-      <label class="btn" tabindex="0" data-act="open" data-k="open">Open export<input type="file" accept="application/json,.json" data-on="file" hidden></label>
-      <span class="push"></span><button type="button" class="btn" data-act="undo" data-k="undo" ${S.edits.length ? "" : "disabled"}>Undo</button><button type="button" class="btn" data-act="redo" data-k="redo" ${S.redo.length ? "" : "disabled"}>Redo</button>
-      <button type="button" class="btn" data-act="download">Download for GTM</button></div>
-      <div class="split"><div class="pane" data-scroll="list">
-      <div class="block"><h2>Problems ${lint.length}${lint.some(g => fixesFor(g, draft)) ? html` <button type="button" class="btn small main" data-act="fixall" data-k="fixall">Fix all</button>` : ""}</h2><table><tbody>${lint.length ? lint.map((g, i) => { const f = fixesFor(g, draft); return html`<tr class="fixrow"><td style="width:104px">${sev(g.severity)}</td><td>${cap1(g.title)}</td><td class="num">${f ? html`<button type="button" class="btn small" data-act="edit" data-v="${JSON.stringify(f[1])}" data-k="fix-${i}">${f[0]}</button>` : html`<span class="muted">Fix in the site</span>`}</td></tr>`; }) : html`<tr><td>None found.</td></tr>`}</tbody></table></div>
-      <div class="block"><h2>Tags ${cv.tag.length}</h2><div class="scroll"><table><thead><tr><th>Tag</th><th>Fires on</th><th class="hide-s">Sends</th><th class="hide-s">Consent</th><th></th></tr></thead><tbody>
-      ${cv.tag.map(t => { const ids = t.firingTriggerId || [], st = (t.consentSettings || {}).consentStatus || "NOT_SET", ev = T.param(t, "eventName");
-        return html`<tr class="fixrow ${t.paused ? "paused" : ""}"><td><span class="nm">${t.name}</span>${changed.has("tag" + t.name) ? html` <span class="muted">changed</span>` : ""}</td>
-        <td>${ids.map(i => trig[i] ? trig[i].type === "CUSTOM_EVENT" ? html`<select data-on="listen" data-t="${i}" data-k="tr-${t.tagId}-${i}" aria-label="Event for ${trig[i].name}">${[...new Set([T.triggerEvent(trig[i]), ...pushed, ...Object.keys(D.plan.events)])].filter(Boolean).map(e => html`<option ${e === T.triggerEvent(trig[i]) ? "selected" : ""}>${e}</option>`)}</select> ` : html`<span>${trig[i].name}</span> ` : html`<span>${{ "2147479553": "All pages", "2147479572": "Consent start", "2147479573": "Initialization" }[i] || i}</span> `)}</td>
-        <td class="hide-s">${ev ? html`<code>${ev}</code>` : ""}${T.table(t, "eventSettingsTable").map(r => html`<div><code class="muted">${r.parameter} = ${r.parameterValue}</code></div>`)}</td>
-        <td class="hide-s nowrap ${st === "NOT_NEEDED" ? "crit" : ""}">${t.type === "cvt_consent_default" ? "" : STATUS[st] || (["gaawe", "googtag"].includes(t.type) ? "Built-in check" : html`<span class="crit">None</span>`)}</td>
-        <td class="num">${t.type === "cvt_consent_default" ? "" : html`<button type="button" class="btn small" data-act="edit" data-v="${JSON.stringify([{ do: t.paused ? "resume" : "pause", tag: t.tagId }])}" data-k="p-${t.tagId}">${t.paused ? "Resume" : "Pause"}</button>`}</td></tr>`; })}</tbody></table></div></div>
-      <div class="block"><h2>Consent before the visitor answers</h2><table><thead><tr><th>Region</th><th>Analytics</th><th>Ads</th></tr></thead><tbody>${Object.keys(D.regions).map(r => { const d = defs(r); return html`<tr class="fixrow"><td>${D.regions[r]}</td>${["analytics_storage", "ad_storage"].map(k => html`<td><select data-on="default" data-r="${r}" data-s="${k}" data-k="d-${r}-${k}" aria-label="${D.regions[r]}, ${k === "ad_storage" ? "ads" : "analytics"}"><option value="denied" ${d[k] === "denied" ? "selected" : ""}>Denied</option><option value="granted" ${d[k] === "granted" ? "selected" : ""}>Granted</option></select></td>`)}</tr>`; })}
-      <tr class="fixrow"><td colspan="3"><label><input type="checkbox" data-on="gpc" data-k="gpc" ${gpc ? "checked" : ""}> Honour Global Privacy Control</label></td></tr></tbody></table></div></div>
-      <button type="button" class="mini ${!changes.length ? "same" : p.safe ? "yes" : "no"}" data-act="effect">${!changes.length ? "No changes" : p.safe ? "Safe to publish" : "Don't publish"}<span>Health ${p.before.health} → ${p.after.health}</span></button>
-      <aside class="side" id="effect" data-scroll="side" aria-label="Effect of the change"><div class="verdict ${!changes.length ? "same" : p.safe ? "yes" : "no"}" role="status">${!changes.length ? "No changes" : p.safe ? "Safe to publish" : "Don't publish"}</div>
-      ${p.not_simulated.length ? html`<p class="crit">Not replayed: ${p.not_simulated.join("; ")}</p>` : ""}
-      <table class="ba"><thead><tr><th></th><th class="num">Live</th><th class="num">Proposed</th></tr></thead><tbody>${delta("Health of received data", p.before.health, p.after.health, "up")}
+    const hitRow = x => { const [step, en, tag] = x.split("|"); return html`${en} <span class="muted small">${pageName(step)}, ${tag}</span>`; };
+    const verdict = !changes.length ? ["same", "No changes", "minus"] : p.safe ? ["yes", "Safe to publish", "shield-check"] : ["no", "Don't publish", "triangle-alert"];
+    const consentOf = t => { const st = (t.consentSettings || {}).consentStatus || "NOT_SET"; return t.type === "cvt_consent_default" ? "" : st === "NOT_NEEDED" ? badge("bad", STATUS[st]) : STATUS[st] ? badge("good", STATUS[st]) : ["gaawe", "googtag"].includes(t.type) ? badge("", "Built-in check") : badge("bad", "No check"); };
+    return html`${head("Container", "Try a change on recorded visits before you publish it", html`<button type="button" class="btn primary" data-act="download">${icon("download")}Download for GTM</button>`)}
+      <div class="toolbar"><label class="opt"><span>Live</span><select class="field" data-on="base" data-k="base">${versions.map(v => html`<option value="${v}" ${v === base() ? "selected" : ""}>GTM ${v}</option>`)}</select></label>
+      <label class="opt"><span>Proposed</span><select class="field" data-on="from" data-k="from"><option value="" ${src === "" ? "selected" : ""}>Edit the live version</option>${versions.filter(v => v !== base()).map(v => html`<option value="${v}" ${src === String(v) ? "selected" : ""}>GTM ${v}${(D.releases.find(r => r.version === v) || {}).name ? ", " + D.releases.find(r => r.version === v).name : ""}</option>`)}${S.file ? html`<option value="file" selected>${S.file.name}</option>` : ""}</select></label>
+      <label class="btn" tabindex="0" role="button" data-act="open" data-k="open">${icon("file-up")}Open export<input type="file" accept="application/json,.json" data-on="file" hidden></label>
+      <span class="push"></span><button type="button" class="btn" data-act="undo" data-k="undo" ${S.edits.length ? "" : "disabled"}>${icon("undo-2")}Undo</button><button type="button" class="btn" data-act="redo" data-k="redo" ${S.redo.length ? "" : "disabled"}>${icon("redo-2")}Redo</button></div>
+      <div class="split stay"><div class="pane">
+      <section class="card flush"><div class="card-head">${chip("triangle-alert", "Problems", lint.length)}${lint.some(g => fixesFor(g, draft)) ? html`<button type="button" class="btn sm primary end" data-act="fixall" data-k="fixall">${icon("wrench")}Fix all</button>` : ""}</div><div class="list">${lint.length ? lint.map((g, i) => { const f = fixesFor(g, draft); return html`<div><div class="grow">${sev(g.severity)}<b class="line">${cap1(g.title)}</b></div>${f ? html`<button type="button" class="btn sm" data-act="edit" data-v="${JSON.stringify(f[1])}" data-k="fix-${i}">${f[0]}</button>` : badge("", "Fix in the site")}</div>`; }) : html`<div class="empty">${icon("circle-check-big")}<b>None found</b></div>`}</div></section>
+      <section class="card flush"><div class="card-head">${chip("tag", "Tags", cv.tag.length)}</div><table class="tags"><thead><tr><th>Tag</th><th>Fires on</th><th class="hide-s">Consent</th><th></th></tr></thead><tbody>
+      ${cv.tag.map(t => { const ids = t.firingTriggerId || [], ev = T.param(t, "eventName");
+        return html`<tr class="${t.paused ? "paused" : ""}"><td><b class="nm">${t.name}</b>${changed.has("tag" + t.name) ? html` ${badge("accent", "Changed")}` : ""}<span class="sub">${t.paused ? "Paused" : ev ? `Sends ${ev}` : { googtag: "Sends page_view", html: "Custom HTML", cvt_consent_default: "Consent defaults" }[t.type] || t.type}</span>${T.table(t, "eventSettingsTable").map(r => html`<span class="sub">${r.parameter} = ${r.parameterValue}</span>`)}</td>
+        <td>${ids.map(i => trig[i] ? trig[i].type === "CUSTOM_EVENT" ? html`<select class="field" data-on="listen" data-t="${i}" data-k="tr-${t.tagId}-${i}" aria-label="Event for ${trig[i].name}">${[...new Set([T.triggerEvent(trig[i]), ...pushed, ...Object.keys(D.plan.events)])].filter(Boolean).map(e => html`<option ${e === T.triggerEvent(trig[i]) ? "selected" : ""}>${e}</option>`)}</select> ` : html`${badge("", trig[i].name)} ` : html`${badge("", BUILTIN[i] || i)} `)}</td>
+        <td class="hide-s">${consentOf(t)}</td>
+        <td class="r">${t.type === "cvt_consent_default" ? "" : html`<button type="button" class="btn sm" data-act="edit" data-v="${JSON.stringify([{ do: t.paused ? "resume" : "pause", tag: t.tagId }])}" data-k="p-${t.tagId}" aria-label="${t.paused ? "Resume" : "Pause"} ${t.name}">${icon(t.paused ? "play" : "pause")}<span class="hide-s">${t.paused ? "Resume" : "Pause"}</span></button>`}</td></tr>`; })}</tbody></table></section>
+      <section class="card flush"><div class="card-head">${chip("cookie", "Consent before the visitor answers")}</div><table><thead><tr><th>Region</th><th>Analytics</th><th>Ads</th></tr></thead><tbody>${Object.keys(D.regions).map(r => { const d = defs(r); return html`<tr><td><b>${D.regions[r]}</b></td>${["analytics_storage", "ad_storage"].map(k => html`<td><select class="field" data-on="default" data-r="${r}" data-s="${k}" data-k="d-${r}-${k}" aria-label="${D.regions[r]}, ${k === "ad_storage" ? "ads" : "analytics"}"><option value="denied" ${d[k] === "denied" ? "selected" : ""}>Denied</option><option value="granted" ${d[k] === "granted" ? "selected" : ""}>Granted</option></select></td>`)}</tr>`; })}
+      <tr><td colspan="3"><label class="check"><input type="checkbox" data-on="gpc" data-k="gpc" ${gpc ? "checked" : ""}>Honour Global Privacy Control</label></td></tr></tbody></table></section></div>
+      <button type="button" class="mini ${verdict[0]}" data-act="effect">${icon(verdict[2])}${verdict[1]}<span>Health ${p.before.health} → ${p.after.health}</span></button>
+      <aside class="card side" id="effect" data-scroll="side" aria-label="Effect of the change"><div class="verdict-box ${verdict[0]}"><span class="disc">${icon(verdict[2])}</span><div><div class="verdict ${verdict[0]}" role="status">${verdict[1]}</div><small>${changes.length ? many(changes.length, "change") : `GTM ${base()} as it is`}</small></div></div>
+      ${p.not_simulated.length ? html`<div class="well crit">Not replayed: ${p.not_simulated.join("; ")}</div>` : ""}
+      <table class="ba"><thead><tr><th></th><th class="r">Live</th><th class="r">Proposed</th></tr></thead><tbody>${delta("Health of received data", p.before.health, p.after.health, "up")}
       ${delta("Purchases per 100 orders", p.before.purchases_per_100, p.after.purchases_per_100)}${delta("GA4 revenue per week", p.before.purchases_per_100, p.after.purchases_per_100, "", weekly)}${delta("Events leaked", p.before.leaks.length, p.after.leaks.length, "down")}${delta("Events lost", p.before.losses.length, p.after.losses.length, "down")}</tbody></table>
-      ${p.introduced.length || leakRows.length ? html`<h3 class="crit">Breaks (${p.introduced.length + leakRows.length})</h3><ul class="list">${p.introduced.map(f => html`<li>${cap1(f.title)}</li>`)}${leakRows.map(([k, e]) => { const [v, w] = k.split("|"), [r, c] = v.split("/"); return html`<li>${VENDOR[w]} gets ${many(e.length, "event")} without permission: ${D.regions[r]}, ${D.choices[c].toLowerCase()}</li>`; })}</ul>` : ""}
-      ${li("Fixes", p.fixed.map(f => html`<li>${cap1(f.title)}</li>`))}
-      ${li("Hits that change", [...minus(before, after).map(x => hitRow(x, html`<b class="crit">−</b>`)), ...minus(after, before).map(x => hitRow(x, html`<b class="good">+</b>`))])}
-      ${li("Changes", changes.map(c => html`<li>${c.change === "changed" ? c.field === "paused" ? `${c.name}: ${c.to === "yes" ? "paused" : "resumed"}` : c.field === "consent" ? `${c.name}: ${(STATUS[c.to] || "built-in check").toLowerCase()}` : `${c.name}, ${c.field}: ${c.from || "nothing"} → ${c.to || "nothing"}` : `${c.name}: ${c.kind} ${c.change}`}</li>`))}
-      ${li("Still open", p.open.map(f => html`<li>${cap1(f.title)}</li>`))}</aside></div>`;
+      ${li("Breaks", "bad", "x", [...p.introduced.map(f => cap1(f.title)), ...leakRows.map(([k, e]) => { const [v, w] = k.split("|"), [r, c] = v.split("/"); return `${VENDOR[w]} gets ${many(e.length, "event")} without permission: ${D.regions[r]}, ${D.choices[c].toLowerCase()}`; })])}
+      ${li("Fixes", "ok", "check", p.fixed.map(f => cap1(f.title)))}
+      ${li("Hits gone", "off", "minus", minus(before, after).map(hitRow))}${li("Hits added", "ok", "plus", minus(after, before).map(hitRow))}
+      ${li("Changes", "off", "wrench", changes.map(c => c.change === "changed" ? c.field === "paused" ? `${c.name}: ${c.to === "yes" ? "paused" : "resumed"}` : c.field === "consent" ? `${c.name}: ${(STATUS[c.to] || "built-in check").toLowerCase()}` : `${c.name}, ${c.field}: ${c.from || "nothing"} → ${c.to || "nothing"}` : `${c.name}: ${c.kind} ${c.change}`))}
+      ${li("Still open", "warn", "clock", p.open.map(f => cap1(f.title)))}</aside></div>`;
   }
   const edit = es => { S.edits = S.edits.concat(es); S.redo = []; };
 
@@ -340,8 +428,8 @@
     meta: { refund: "Refunds not subtracted by Meta", duplicate: "Pixel and server IDs differ", value: "Discount missing in Meta", consent: "No ad consent", held: "Held back, though allowed", missing: "Never reached Meta", leak: "Counted without ad consent" } };
   const FIXLINK = { duplicate: ["GTM 42", "#container?base=41&from=42"], held: ["Regional defaults", ""], leak: ["Consent", "#consent"] };
   const dayOf = o => Math.floor(o[1] / 1440), col = () => S.tool === "ga4" ? 6 : 8;
-  function books(orders) {
-    const c = col(), causes = {}; let net = 0, reported = 0;
+  function books(orders, tool) {
+    const c = tool || col(), causes = {}; let net = 0, reported = 0;
     orders.forEach(o => { const v = o[5] ? 0 : o[2]; net += v; reported += v; for (const k in o[c + 1]) { const e = o[c + 1][k]; reported += e; causes[k] = causes[k] || { cents: 0, orders: 0 }; causes[k].cents += e; causes[k].orders++; } });
     return { net, reported, causes: Object.keys(causes).map(k => Object.assign({ k }, causes[k])).sort((a, b) => a.cents - b.cents) };
   }
@@ -349,26 +437,28 @@
   function filtered() { const c = col(), q = S.oq.trim().toLowerCase(); return picked().filter(o => (!S.cause || own(o[c + 1], S.cause)) && (!q || o[0].toLowerCase().includes(q))); }
   function clock(min) { return `${D.days[Math.floor(min / 1440)].slice(0, 3)} ${String(Math.floor(min % 1440 / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`; }
   function revenueView() {
-    const b = books(picked()), name = VENDOR[S.tool], c = col(), list = filtered();
-    let run = b.net; const steps = b.causes.map(x => { const a = run; run += x.cents; return Object.assign({ a, b: run }, x); }), max = Math.max(b.net, b.reported, ...steps.map(x => x.a)) || 1, X = v => (400 * v / max).toFixed(1);
-    const bar = (a, z, f) => html`<svg viewBox="0 0 400 14" preserveAspectRatio="none" aria-hidden="true"><rect x="${X(Math.min(a, z))}" width="${Math.max(1.5, X(Math.abs(z - a)))}" y="1" height="12" fill="${f}"/></svg>`;
-    const gap = b.net ? Math.round(100 * (b.reported / b.net - 1)) : 0, dup = list.some(o => o[10].length);
+    const b = books(picked()), name = VENDOR[S.tool], c = col(), list = filtered(), per = D.days.map((d, i) => books(D.orders.filter(o => dayOf(o) === i))), top = Math.max(...per.map(x => Math.max(x.net, x.reported))) || 1;
+    let at = b.net; const steps = b.causes.map(x => { const a = at; at += x.cents; return Object.assign({ a, b: at }, x); }), max = Math.max(b.net, b.reported, ...steps.map(x => x.a)) || 1, W = v => (100 * v / max).toFixed(2) + "%";
+    const bar = (a, z, k) => html`<div class="track"><i class="${k}" style="left:${W(Math.min(a, z))};width:${W(Math.abs(z - a))}"></i></div>`;
+    const gap = b.net ? Math.round(100 * (b.reported / b.net - 1)) : 0, dups = list.reduce((a, o) => a + o[10].length, 0), all = S.days.every(Boolean);
     const link = k => { const l = FIXLINK[k]; if (!l) return ""; if (k === "duplicate") { if (S.tool === "meta") return html`<a href="#session?night=0&issue=M-02">Issue</a>`; const old = S.days[0] || S.days[1], late = S.days[3] || S.days[4]; return html`${old ? html`<a href="#container?base=40">GTM 40</a>` : ""}${old && late ? ", " : ""}${late ? html`<a href="${l[1]}">GTM 42</a>` : ""}`; }
       return html`<a href="${l[1] || "#container?base=43&edits=" + encodeURIComponent(JSON.stringify(recover(43)))}">${l[0]}</a>`; };
-    return html`<h1 class="skip">Revenue</h1><div class="bar">${seg("tool", S.tool, [["ga4", "GA4"], ["meta", "Meta"]], "Compare with")}<span class="push"></span>
-      ${S.tool === "ga4" ? html`<button type="button" class="btn" data-act="refunds" ${dup ? "" : "disabled"} title="GA4 Measurement Protocol events that take the duplicates out">Refund duplicates (${list.reduce((a, o) => a + o[10].length, 0)})</button>` : ""}<button type="button" class="btn" data-act="csv">Export CSV</button></div>
-      <div class="pane" style="flex:none"><table class="bridge"><thead><tr><th>${name} against ${many(picked().length, "order")}</th><th class="num">Orders</th><th class="num">Amount</th><th class="b"></th><th class="hide-s">Fix</th></tr></thead><tbody>
-      <tr class="total"><td>Shop, after refunds</td><td class="num">${picked().filter(o => !o[5]).length.toLocaleString("en-GB")}</td><td class="num">${euro(b.net)}</td><td class="b">${bar(0, b.net, "var(--line2)")}</td><td class="hide-s"></td></tr>
-      ${steps.map(x => html`<tr class="pick ${S.cause === x.k ? "on" : ""}" data-act="cause" data-v="${x.k}"><td><button type="button" class="link" data-k="cause-${x.k}" aria-pressed="${String(S.cause === x.k)}">${LABEL[S.tool][x.k]}</button></td><td class="num">${x.orders}</td><td class="num">${signed(x.cents)}</td><td class="b">${bar(x.a, x.b, x.cents > 0 ? "var(--crit)" : "var(--push)")}</td><td class="hide-s">${link(x.k)}</td></tr>`)}
-      <tr class="total"><td>${name} reports</td><td class="num">${picked().reduce((a, o) => a + o[c], 0).toLocaleString("en-GB")}</td><td class="num">${euro(b.reported)} <span class="${Math.abs(gap) > 15 ? "crit" : "muted"}">${gap > 0 ? "+" : gap < 0 ? "−" : ""}${Math.abs(gap)}%</span></td><td class="b">${bar(0, b.reported, `var(--${S.tool})`)}</td><td class="hide-s"></td></tr></tbody></table></div>
-      <div class="block"><h2>Orders ${list.length.toLocaleString("en-GB")}${S.cause ? html` <button type="button" class="btn small" data-act="cause" data-v="${S.cause}">${LABEL[S.tool][S.cause]} ✕</button>` : ""}<input type="search" data-on="oq" data-k="oq" value="${S.oq}" placeholder="Order number" aria-label="Search orders" size="14" style="margin-left:auto;font-weight:400"></h2>
-      <div class="scroll"><table class="orders"><thead><tr><th>Order</th><th>Time</th><th class="hide-s">Region</th><th class="hide-s">Consent</th><th class="num">Value</th><th class="num">${name} counted</th><th class="num">Difference</th><th>Cause</th></tr></thead><tbody>
-      ${list.slice(0, S.shown).map(o => { const d = Object.values(o[c + 1]).reduce((a, x) => a + x, 0); return html`<tr><td class="mono">${o[0]}</td><td>${clock(o[1])}</td><td class="hide-s">${D.regions[Object.keys(D.regions)[o[3]]]}</td><td class="hide-s">${D.choices[o[4]]}</td><td class="num">${euro(o[2], 2)}${o[5] ? html` <span class="muted">refunded</span>` : ""}</td><td class="num">${o[c]}</td><td class="num">${d ? (d > 0 ? "+" : "") + euro(d, 2) : ""}</td><td>${Object.keys(o[c + 1]).map(k => LABEL[S.tool][k]).join(", ")}</td></tr>`; })}</tbody></table></div>
-      ${list.length > S.shown ? html`<p style="padding:0 20px"><button type="button" class="btn" data-act="more" data-k="more">Show ${Math.min(200, list.length - S.shown)} more</button></p>` : list.length ? "" : html`<p class="empty">No orders match.</p>`}</div>`;
+    return html`${head("Revenue", `${many(picked().length, "order")} matched one by one`, html`${seg("tool", S.tool, [["ga4", "GA4"], ["meta", "Meta"]], "Compare with")}<button type="button" class="btn" data-act="csv">${icon("download")}Export CSV</button>`)}
+      <div class="grid g-side"><section class="card"><div class="card-head"><h2>Shop and ${name} by day</h2><span class="legend end"><i class="dot shop"></i>Shop</span><span class="legend"><i class="dot"></i>${name}</span></div>
+        <div class="bars" role="group" aria-label="Days">${D.days.map((d, i) => { const x = per[i], g = x.net ? Math.round(100 * (x.reported / x.net - 1)) : 0; return html`<button type="button" class="day" data-act="day" data-v="${i}" data-k="day-${i}" aria-pressed="${String(S.days[i])}" aria-label="${d}, shop ${euro(x.net)}, ${name} ${euro(x.reported)}"><span class="tip">${euro(x.net)}<br>${euro(x.reported)}</span><span class="cols"><i class="shop" style="height:${(100 * x.net / top).toFixed(1)}%"></i><i style="height:${(100 * x.reported / top).toFixed(1)}%"></i></span><span class="lbl">${shortNight(d)}</span>${badge(g > 15 ? "bad" : g < -15 ? "warn" : "", plus(g, "%"))}</button>`; })}</div></section>
+      <section class="card hero"><span class="badge">${all ? "Whole week" : many(S.days.filter(Boolean).length, "day")}</span><h2>${name} reports</h2><p class="huge num">${euro(b.reported)}</p><p>${gap ? `${Math.abs(gap)}% ${gap > 0 ? "above" : "below"} the shop's ${euro(b.net)}` : `Same as the shop's ${euro(b.net)}`}</p>
+        ${S.tool === "ga4" ? html`<button type="button" class="btn" data-act="refunds" data-k="refunds" ${dups ? "" : "disabled"} title="GA4 Measurement Protocol events that take the duplicates out">Refund duplicates (${dups})</button>` : html`<a class="btn" href="#session?night=0&issue=M-02">Open the issue${icon("arrow-right")}</a>`}</section></div>
+      <section class="card flush"><div class="card-head">${chip("scale", "Why they differ")}</div><table class="bridge"><thead><tr><th>Cause</th><th class="r">Orders</th><th class="r">Amount</th><th class="b"></th><th class="hide-s">Fix</th></tr></thead><tbody>
+      <tr class="total"><td>Shop, after refunds</td><td class="r">${picked().filter(o => !o[5]).length.toLocaleString("en-GB")}</td><td class="r">${euro(b.net)}</td><td class="b">${bar(0, b.net, "shop")}</td><td class="hide-s"></td></tr>
+      ${steps.map(x => html`<tr class="pick ${S.cause === x.k ? "on" : ""}" data-act="cause" data-v="${x.k}"><td><button type="button" class="link" data-act="cause" data-v="${x.k}" data-k="cause-${x.k}" aria-pressed="${String(S.cause === x.k)}">${LABEL[S.tool][x.k]}</button></td><td class="r">${x.orders}</td><td class="r">${signed(x.cents)}</td><td class="b">${bar(x.a, x.b, x.cents > 0 ? "over" : "under")}</td><td class="hide-s">${link(x.k)}</td></tr>`)}
+      <tr class="total"><td>${name} reports</td><td class="r">${picked().reduce((a, o) => a + o[c], 0).toLocaleString("en-GB")}</td><td class="r">${euro(b.reported)}</td><td class="b">${bar(0, b.reported, "tool")}</td><td class="hide-s"></td></tr></tbody></table></section>
+      <section class="card flush block"><div class="card-head">${chip("receipt-text", "Orders", list.length.toLocaleString("en-GB"))}${S.cause ? html`<button type="button" class="badge accent clear" data-act="cause" data-v="${S.cause}" aria-label="Remove the filter ${LABEL[S.tool][S.cause]}">${LABEL[S.tool][S.cause]}${icon("x")}</button>` : ""}<span class="search end">${icon("search")}<input class="field" type="search" data-on="oq" data-k="oq" value="${S.oq}" placeholder="Order number" aria-label="Search orders"></span></div>
+      ${list.length ? html`<div class="scroll"><table class="orders"><thead><tr><th>Order</th><th class="hide-s">Visitor</th><th class="r">Value</th><th class="r">${name} counted</th><th class="r">Difference</th><th class="hide-s">Cause</th></tr></thead><tbody>
+      ${list.slice(0, S.shown).map(o => { const d = Object.values(o[c + 1]).reduce((a, x) => a + x, 0), why = Object.keys(o[c + 1]); return html`<tr><td><b>${o[0]}</b><span class="sub">${clock(o[1])}</span></td><td class="hide-s">${D.regions[Object.keys(D.regions)[o[3]]]}<span class="sub">${D.choices[o[4]]}</span></td><td class="r">${euro(o[2], 2)}${o[5] ? html`<span class="sub">refunded</span>` : ""}</td><td class="r">${o[c]}</td><td class="r">${d ? (d > 0 ? "+" : "") + euro(d, 2) : ""}</td><td class="hide-s">${why.length ? why.map(k => badge(o[c + 1][k] > 0 ? "bad" : "", LABEL[S.tool][k])) : badge("good", "Matches", "check")}</td></tr>`; })}</tbody></table></div>
+      ${list.length > S.shown ? html`<div class="more"><button type="button" class="btn" data-act="more" data-k="more">Show ${Math.min(200, list.length - S.shown)} more</button></div>` : ""}` : html`<div class="empty">${icon("search")}<b>No orders match</b></div>`}</section>`;
   }
   const csvCell = v => { let s = String(v); if (/^[=+@\t\r]/.test(s) || (/^-/.test(s) && !/^-\d+(\.\d+)?$/.test(s))) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
 
-  /* ---------------------------------------------------------------- monitor */
   function monitorView() {
     const at = along, bad = v => D.nights.some(n => n.cause === v), spans = t => {
       const out = []; let open = null;
@@ -376,64 +466,73 @@
       if (open) out.push(Object.assign(open, { to: FIRST + WEEK }));
       return out;
     };
-    const order = { open: 0, accepted: 1, closed: 2 }, tickets = D.tickets.slice().sort((a, b) => order[a.status] - order[b.status] || b.history.length - a.history.length || SEV.indexOf(a.severity) - SEV.indexOf(b.severity));
-    if (!S.ticket) S.ticket = (tickets.find(t => t.history.some(h => /^reopened/.test(h.what))) || tickets[0]).fp;
-    const cur = tickets.find(t => t.fp === S.ticket), n = k => D.tickets.filter(t => t.status === k).length, rel = S.ticket && S.ticket.startsWith("gtm:") ? D.releases.find(r => "gtm:" + r.version === S.ticket) : null;
-    const lane = t => html`<div class="gl">${D.nights.map(x => html`<u style="left:${at(x.at)}"></u>`)}${D.releases.map(r => html`<span class="rel ${bad(r.version) ? "bad" : ""}" style="left:${at(r.at)}"></span>`)}${spans(t).map(s => html`<s class="${s.k}" style="left:${at(s.from)};width:${(100 * (s.to - s.from) / WEEK).toFixed(2)}%"></s>`)}</div>`;
-    return html`<h1 class="skip">Monitor</h1><div class="facts"><span>Open <b>${n("open")}</b></span><span>Accepted <b>${n("accepted")}</b></span><span>Closed <b>${n("closed")}</b></span><span>Regressions <b>${D.nights.filter(x => x.cause).length}</b></span></div>
-      <div class="split"><div class="pane" data-scroll="list"><table class="gantt"><thead><tr><th class="g-t">Ticket</th><th class="g" style="padding:0"><div class="nights">${D.nights.map(x => html`<span>${x.night.split(" ")[0]}<i style="font-style:normal"> ${x.night.split(" ")[1]}</i></span>`)}</div></th></tr></thead><tbody>
-      ${tickets.map(t => html`<tr class="ev ${t.fp === S.ticket ? "on" : ""}" data-act="ticket" data-v="${t.fp}"><td class="t"><button type="button" class="link" data-k="t-${t.fp}">${cap1(t.title)}</button></td><td class="g">${lane(t)}</td></tr>`)}</tbody></table>
-      <div class="key"><span>${sev("critical")}</span><span>${sev("high")}</span><span>${sev("medium")}</span><span><span class="gl" style="width:22px;height:14px"><s class="accepted" style="top:1px;width:22px"></s></span>Accepted</span></div></div>
-      <aside class="side" aria-label="Details">${rel ? releaseSide(rel) : ticketSide(cur)}</aside></div>`;
+    const order = { open: 0, accepted: 1, closed: 2 }, tickets = D.tickets.filter(t => S.status === "all" || t.status === S.status).sort((a, b) => order[a.status] - order[b.status] || b.history.length - a.history.length || SEV.indexOf(a.severity) - SEV.indexOf(b.severity));
+    if (!S.ticket) S.ticket = (D.tickets.find(t => t.history.some(h => /^reopened/.test(h.what))) || D.tickets[0]).fp;
+    const cur = D.tickets.find(t => t.fp === S.ticket), n = k => D.tickets.filter(t => t.status === k).length, rel = S.ticket.startsWith("gtm:") ? D.releases.find(r => "gtm:" + r.version === S.ticket) : null, back = D.nights.filter(x => x.cause);
+    const lane = t => html`<div class="gl">${D.releases.map(r => html`<span class="rel ${bad(r.version) ? "bad" : ""}" style="left:${at(r.at)}"></span>`)}${spans(t).map(s => html`<s class="${s.k === "accepted" ? "accepted" : TONE[s.k]}" style="left:${at(s.from)};width:${(100 * (s.to - s.from) / WEEK).toFixed(2)}%"></s>`)}</div>`;
+    return html`${head("Tickets", `${D.nights[0].night} to ${D.nights[D.nights.length - 1].night}`, seg("status", S.status, [["all", "All"], ["open", `Open ${n("open")}`], ["accepted", `Accepted ${n("accepted")}`], ["closed", `Closed ${n("closed")}`]], "Status"))}
+      ${back.map(x => { const r = D.releases.find(y => y.version === x.cause); return html`<button type="button" class="card alert" data-act="ticket" data-v="gtm:${r.version}"><span class="disc bad">${icon("rocket")}</span><span class="grow"><b>GTM ${r.version} brought back ${many(x.new.length, "issue")}</b><small>${r.name}, ${r.by}, ${r.when}</small></span>${icon("arrow-right")}</button>`; })}
+      <div class="split ${S.open ? "open" : ""}"><div class="pane"><section class="card flush"><table class="gantt"><thead><tr><th class="g-t">Ticket</th><th class="g"><div class="flags">${D.releases.map(r => html`<button type="button" class="flag ${bad(r.version) ? "bad" : ""}" style="left:${at(r.at)}" data-act="ticket" data-v="gtm:${r.version}" data-k="flag-${r.version}" aria-label="GTM ${r.version}, ${r.name}">${r.version}</button>`)}</div><div class="nights">${D.nights.map(x => html`<span>${x.night[0]}<b>${x.night.slice(1, 3)}</b></span>`)}</div></th></tr></thead><tbody>
+      ${tickets.length ? tickets.map(t => html`<tr class="ev ${t.fp === S.ticket ? "on" : ""}" data-act="ticket" data-v="${t.fp}"><td><button type="button" class="link" data-act="ticket" data-v="${t.fp}" data-k="t-${t.fp}"><b>${cap1(t.title)}</b></button><span class="sub">${t.key} ${stateBadge(t)}</span></td><td class="g">${lane(t)}</td></tr>`) : html`<tr><td colspan="2" class="muted">No tickets here.</td></tr>`}</tbody></table>
+      <div class="key"><span><i class="sw bad"></i>Critical</span><span><i class="sw high"></i>High</span><span><i class="sw warn"></i>Medium</span><span><i class="sw accepted"></i>Accepted</span></div></section></div>
+      ${panel(rel ? releaseSide(rel) : ticketSide(cur))}</div>`;
   }
+  const stateBadge = t => t.status === "closed" ? badge("good", "Closed", "check") : t.status === "accepted" ? badge("", "Accepted") : badge("bad", "Open");
+  const timeline = xs => html`<ol class="steps">${xs.map(([when, what]) => html`<li><b>${what}</b><small>${when}</small></li>`)}</ol>`;
   function ticketSide(t) {
     const re = D.nights.find(n => n.cause && n.new.includes(t.fp)), book = D.recon.filter(r => r.flags.some(f => f.explained_by.includes(t.key)));
-    return html`<header><h1>${cap1(t.title)}</h1></header><div class="meta-line">${t.key}, ${t.status}</div>
-      <div class="finding">${sev(t.severity)}<p>${wordsFor(t.fp, t.fix).text || t.detail}</p><dl><dt>Fix</dt><dd>${t.fix}</dd>${re ? html`<dt>Cause</dt><dd><button type="button" class="link" data-act="ticket" data-v="gtm:${re.cause}">GTM ${re.cause}, ${D.releases.find(r => r.version === re.cause).name}</button></dd>` : ""}
-      ${book.length ? html`<dt>Orders</dt><dd><a href="#revenue">Off on ${book.map(r => r.day).join(", ")}</a></dd>` : ""}${t.accepted ? html`<dt>Accepted</dt><dd>${t.accepted.reason} Until ${t.accepted.until}.</dd>` : ""}</dl></div>
-      <section><h2>History</h2><ul class="list">${t.history.map(h => html`<li><span class="muted">${h.when}</span><br>${cap1(h.what)}</li>`)}</ul></section>`;
+    return html`<header><span class="disc ${TONE[t.severity]}">${icon("list-checks")}</span><div class="grow"><h2>${cap1(t.title)}</h2><div class="small muted">${t.key}</div></div>${closer}</header><div class="sevs">${sev(t.severity)}${stateBadge(t)}</div>
+      <p>${wordsFor(t.fp, t.fix).text || t.detail}</p><div class="fix"><span class="disc">${icon("wrench")}</span><p>${t.fix}</p></div>
+      ${t.accepted ? html`<div class="well"><b>Accepted until ${t.accepted.until}</b><br>${t.accepted.reason}</div>` : ""}
+      ${re || book.length ? html`<div class="links">${re ? html`<button type="button" data-act="ticket" data-v="gtm:${re.cause}">${icon("rocket")}<span>GTM ${re.cause}, ${D.releases.find(r => r.version === re.cause).name}</span></button>` : ""}${book.length ? html`<a href="#revenue">${icon("wallet")}<span>Orders off on ${book.map(r => r.day).join(", ")}</span></a>` : ""}</div>` : ""}
+      <section><h3>History</h3>${timeline(t.history.map(h => [h.when, cap1(h.what)]))}</section>`;
   }
   function releaseSide(r) {
     const prev = r.version - 1, d = T.diff(D.containers[prev], D.containers[r.version]), hit = D.nights.find(n => n.cause === r.version);
-    return html`<header><h1>GTM ${r.version}</h1></header><div class="meta-line">${r.name}<br>${r.by}, ${r.when}</div>${hit ? html`<p class="crit">Brought back an issue on ${hit.night}.</p>` : ""}
-      <p><a class="btn small" href="#container?base=${prev}&from=${r.version}">Preview against GTM ${prev}</a></p>
-      <section><h2>Changes</h2><ul class="list">${d.map(c => html`<li>${c.change === "changed" ? `${c.name}, ${c.field}: ${c.from || "nothing"} → ${c.to || "nothing"}` : `${c.name}: ${c.kind} ${c.change}`}</li>`)}</ul></section>`;
+    return html`<header><span class="disc ${hit ? "bad" : ""}">${icon("rocket")}</span><div class="grow"><h2>GTM ${r.version}</h2><div class="small muted">${r.by}, ${r.when}</div></div>${closer}</header><p>${r.name}</p>${hit ? html`<div class="sevs">${badge("bad", `Brought back an issue on ${hit.night}`)}</div>` : ""}
+      <a class="btn wide" href="#container?base=${prev}&from=${r.version}">${icon("boxes")}Preview against GTM ${prev}</a>
+      <section><h3>Changes</h3>${timeline(d.map(c => c.change === "changed" ? [`${c.from || "nothing"} → ${c.to || "nothing"}`, `${c.name}, ${c.field}`] : [`${cap1(c.kind)} ${c.change}`, c.name]))}</section>`;
   }
 
   /* ---------------------------------------------------------------- settings */
-  const A = D.admin;
+  const A = D.admin, SVC = { Browser: "search", "GTM API": "boxes", "GA4 Data API": "send", "Meta Insights": "target", "Shop orders": "shopping-cart", Jira: "list-checks", Slack: "send", Claude: "wrench" };
+  const card = (i, l, body, n) => html`<section class="card flush"><div class="card-head">${chip(i, l, n)}</div><div class="scroll">${body}</div></section>`;
   const TABS = {
-    plan: ["Tracking plan", () => html`<div class="scroll"><table><thead><tr><th>Event</th><th>Pages</th><th>Parameters</th><th>Once per</th></tr></thead><tbody>${Object.entries(D.plan.events).map(([k, e]) => html`<tr><td><code>${k}</code></td><td>${e.steps.join(", ")}</td><td>${Object.entries(e.params).map(([p, t]) => html`<div><code>${p}</code> <span class="muted">${t}</span></div>`)}</td><td>${e.once_per || ""}</td></tr>`)}</tbody></table></div>
-      <h3>Never sent</h3><p><code>${D.plan.pii_param_names.join(", ")}</code></p>`],
-    schedule: ["Schedule", () => html`<table style="max-width:560px"><tbody>${[["Nightly audit", String(A.settings.audit_hour).padStart(2, "0") + ":00 UTC"], ["Reconciliation", String(A.settings.recon_hour).padStart(2, "0") + ":00 UTC"], ["Flag a gap above", Math.round(100 * A.settings.recon_tolerance) + "%"], ["Alerts go to", A.settings.alert_channel], ["Ticket project", A.settings.ticket_project]].map(([k, v]) => html`<tr><td>${k}</td><td class="num">${v}</td></tr>`)}</tbody></table>`],
-    access: ["Access", () => html`<div class="scroll"><table style="max-width:820px"><thead><tr><th>Permission</th>${A.roles.roles.map(r => html`<th>${r}</th>`)}</tr></thead><tbody>${Object.entries(A.roles.actions).map(([k, v]) => html`<tr><td><code>${k}</code></td>${v.map(x => html`<td>${x ? "Yes" : html`<span class="muted">No</span>`}</td>`)}</tr>`)}</tbody></table></div>
-      <h3>People</h3><table style="max-width:420px"><tbody>${Object.values(A.users).map(u => html`<tr><td>${u.name}</td><td>${u.role}</td></tr>`)}</tbody></table>`],
-    integrations: ["Integrations", () => html`<div class="scroll"><table><thead><tr><th>Service</th><th>State</th><th class="num">Calls</th><th>Credentials</th></tr></thead><tbody>${A.integrations.map(i => html`<tr><td>${i.name}</td><td>${i.mode === "mock" ? "Mock" : i.mode}</td><td class="num">${i.calls}</td><td><code>${i.env.join(", ")}</code></td></tr>`)}</tbody></table></div>`],
-    jobs: ["Jobs", () => html`<div class="scroll"><table><thead><tr><th class="num">Job</th><th>Kind</th><th>For</th><th>Queued</th><th>State</th><th class="num">Attempts</th><th>First error</th></tr></thead><tbody>${A.jobs.slice().reverse().map(j => html`<tr><td class="num">${j.id}</td><td><code>${j.kind}</code></td><td class="what">${j.what}</td><td class="nowrap">${j.at}</td><td>${j.status}</td><td class="num">${j.attempts}</td><td>${j.error || ""}</td></tr>`)}</tbody></table></div>`],
-    audit: ["Audit log", () => html`<p>${A.verify.ok ? html`<span class="good">Hash chain intact</span>` : html`<span class="crit">Hash chain broken at entry ${A.verify.broken_at}</span>`}</p><div class="scroll"><table><thead><tr><th>Time</th><th>Who</th><th>Action</th><th>Target</th><th>Detail</th><th>Hash</th></tr></thead><tbody>${A.audit.map(e => html`<tr><td class="nowrap">${e.at}</td><td class="nowrap">${e.actor}</td><td><code class="${e.action === "refused" ? "crit" : ""}">${e.action}</code></td><td>${e.target}</td><td>${Object.entries(e.detail || {}).filter(x => x[1] !== null).map(([k, v]) => `${k}: ${show(v)}`).join(", ")}</td><td><code class="muted">${e.hash}</code></td></tr>`)}</tbody></table></div>`],
-    logs: ["Logs", () => html`<pre>${A.logs.map(l => JSON.stringify(l)).join("\n")}</pre>`]
+    plan: ["Tracking plan", () => html`${card("table-properties", "Events", html`<table><thead><tr><th>Event</th><th>Parameters</th><th class="hide-s">Once per</th></tr></thead><tbody>${Object.entries(D.plan.events).map(([k, e]) => html`<tr><td><b>${k}</b><span class="sub">${e.steps.map(pageName).join(", ")}</span></td><td class="wraps">${Object.entries(e.params).map(([p, t]) => html`<span class="badge" title="${t}">${p}</span>`)}</td><td class="hide-s">${e.once_per || ""}</td></tr>`)}</tbody></table>`, Object.keys(D.plan.events).length)}
+      ${card("ban", "Never sent", html`<div class="tagsline">${D.plan.pii_param_names.map(p => badge("bad", p))}</div>`)}`],
+    schedule: ["Schedule", () => card("calendar-clock", "Every night", html`<div class="list">${[["Nightly audit", String(A.settings.audit_hour).padStart(2, "0") + ":00 UTC"], ["Reconciliation", String(A.settings.recon_hour).padStart(2, "0") + ":00 UTC"], ["Flag a gap above", Math.round(100 * A.settings.recon_tolerance) + "%"], ["Alerts go to", A.settings.alert_channel], ["Ticket project", A.settings.ticket_project]].map(([k, v]) => html`<div><span class="grow">${k}</span><b class="num">${v}</b></div>`)}</div>`)],
+    access: ["Access", () => html`${card("users", "People", html`<div class="list">${Object.values(A.users).map(u => html`<div><span class="avatar">${u.name.split(" ").map(x => x[0]).join("").slice(0, 2)}</span><b class="grow">${u.name}</b>${badge("accent", u.role)}</div>`)}</div>`)}
+      ${card("shield-check", "Permissions", html`<table><thead><tr><th>Permission</th>${A.roles.roles.map(r => html`<th>${cap1(r)}</th>`)}</tr></thead><tbody>${Object.entries(A.roles.actions).map(([k, v]) => html`<tr><td><b>${k}</b></td>${v.map(x => html`<td><span class="state ${x ? "ok" : "off"}" role="img" aria-label="${x ? "Yes" : "No"}">${icon(x ? "check" : "minus")}</span></td>`)}</tr>`)}</tbody></table>`)}`],
+    integrations: ["Integrations", () => html`<div class="grid g3">${A.integrations.map(i => html`<section class="card svc"><div class="card-head"><span class="disc">${icon(SVC[i.name] || "plug")}</span><h2>${i.name}</h2><span class="end">${badge(i.mode === "mock" ? "warn" : i.mode === "live" ? "good" : "", i.mode === "mock" ? "Mock" : cap1(i.mode))}</span></div><div class="value num">${i.calls}</div><div class="small muted">calls this week</div><div class="wraps">${i.env.map(e => html`<code>${e}</code>`)}</div></section>`)}</div>`],
+    jobs: ["Jobs", () => card("cog", "Jobs", html`<table><thead><tr><th>Job</th><th>For</th><th>State</th><th class="r">Attempts</th></tr></thead><tbody>${A.jobs.slice().reverse().map(j => html`<tr><td><b>${j.kind}</b><span class="sub nowrap">No. ${j.id}, ${j.at}</span></td><td class="what">${j.what}${j.error ? html`<span class="sub">First try: ${j.error}</span>` : ""}</td><td>${badge(j.status === "done" ? "good" : j.status === "dead" ? "bad" : "accent", cap1(j.status))}</td><td class="r">${j.attempts}</td></tr>`)}</tbody></table>`, A.jobs.length)],
+    audit: ["Audit log", () => html`<section class="card flush"><div class="card-head">${chip("scroll-text", "Audit log", A.audit.length)}<span class="end">${A.verify.ok ? badge("good", "Hash chain intact", "check") : badge("bad", `Hash chain broken at entry ${A.verify.broken_at}`)}</span></div><div class="scroll"><table><thead><tr><th>Action</th><th>Target</th><th>Detail</th><th>Hash</th></tr></thead><tbody>${A.audit.map(e => html`<tr><td>${badge(e.action === "refused" ? "bad" : "", e.action)}<span class="sub nowrap">${e.actor}, ${e.at}</span></td><td>${e.target}</td><td>${Object.entries(e.detail || {}).filter(x => x[1] !== null).map(([k, v]) => `${k}: ${show(v)}`).join(", ")}</td><td class="nowrap"><code>${e.hash}</code></td></tr>`)}</tbody></table></div></section>`],
+    logs: ["Logs", () => card("server", "Logs", html`<pre>${A.logs.map(l => JSON.stringify(l)).join("\n")}</pre>`)]
   };
-  const settingsView = () => html`<h1 class="skip">Settings</h1><div class="sub-nav">${Object.entries(TABS).map(([k, t]) => html`<a href="#settings/${k}" ${k === tab ? html`aria-current="page"` : ""}>${t[0]}</a>`)}</div><div class="page">${TABS[tab][1]()}</div>`;
+  const settingsView = () => html`${head("Settings", D.site, "")}<nav class="seg" aria-label="Settings">${Object.entries(TABS).map(([k, t]) => html`<a href="#settings/${k}" ${k === tab ? html`aria-current="page"` : ""}>${t[0]}</a>`)}</nav>${TABS[tab][1]()}`;
 
   /* ---------------------------------------------------------------- drawing and events */
-  const DRAW = { session: sessionView, consent: consentView, container: containerView, revenue: revenueView, monitor: monitorView, settings: settingsView };
+  const DRAW = { overview: overviewView, session: sessionView, consent: consentView, container: containerView, revenue: revenueView, monitor: monitorView, settings: settingsView };
+  const drawer = () => matchMedia("(max-width:1240px)").matches;
   function render() {
     const a = document.activeElement, key = a && a.dataset ? a.dataset.k : null, sel = a && a.type === "search" ? a.selectionStart : null, scroll = {};
-    app.querySelectorAll("[data-scroll]").forEach(e => { scroll[e.dataset.scroll] = e.scrollTop; });
+    document.querySelectorAll("[data-scroll],.seg").forEach((e, i) => { scroll[e.dataset.scroll || "seg" + i] = [e.scrollTop, e.scrollLeft]; });
     app.innerHTML = put(DRAW[view]());
-    tapeEl.innerHTML = put(tape());
-    app.querySelectorAll("[data-scroll]").forEach(e => { if (render.view === view && scroll[e.dataset.scroll] && !(e.dataset.scroll === "side" && render.pick !== S.pick)) e.scrollTop = scroll[e.dataset.scroll]; });
-    render.view = view; render.pick = S.pick;
-    document.getElementById("nav").innerHTML = put(VIEWS.map(v => html`<a href="#${v}" ${v === view ? html`aria-current="page"` : ""}>${NAMES[v]}</a>`));
+    document.querySelectorAll("[data-scroll],.seg").forEach((e, i) => { const was = scroll[e.dataset.scroll || "seg" + i]; if (render.view === view && was && !(e.dataset.scroll === "side" && render.pick !== S.pick + S.cell + S.ticket)) { e.scrollTop = was[0]; e.scrollLeft = was[1]; } else if (e.classList.contains("seg")) { const on = e.querySelector("[aria-pressed=true],[aria-current]"); if (on) e.scrollLeft = on.offsetLeft - e.offsetLeft - 60; } });
+    const count = { session: issues().length, monitor: D.tickets.filter(t => t.status === "open").length };
+    document.getElementById("nav").innerHTML = put(NAV.map(([v, i]) => html`<a href="#${v}" ${v === view ? html`aria-current="page"` : ""}><span class="ico">${icon(i)}</span><span>${NAMES[v]}</span>${count[v] ? html`<span class="count" aria-label="${count[v]} open">${count[v]}</span>` : ""}</a>`));
+    document.getElementById("gear").toggleAttribute("aria-current", view === "settings");
     document.title = `${NAMES[view]} · Tally`;
-    if (key) { const e = [...document.querySelectorAll("[data-k]")].find(x => x.dataset.k === key); if (e) { e.focus({ preventScroll: true }); if (sel !== null) e.setSelectionRange(sel, sel); } }
+    const opened = S.open && !render.open && drawer() && app.querySelector(".split.open .side");
+    if (opened) { render.back = key; app.querySelector(".closer").focus(); }
+    else { const k = render.open && !S.open && drawer() ? render.back : key, e = k && [...document.querySelectorAll("[data-k]")].find(x => x.dataset.k === k); if (e) { e.focus({ preventScroll: true }); if (sel !== null) e.setSelectionRange(sel, sel); } }
+    render.view = view; render.pick = S.pick + S.cell + S.ticket; render.open = S.open;
     write();
   }
   const ACT = {
-    list: v => { S.list = v; }, channel: v => { S.channel = v; }, clear: () => { S.q = ""; S.channel = "all"; S.issues = false; },
+    metric: v => { S.metric = v; }, status: v => { S.status = v; }, list: v => { S.list = v; }, channel: v => { S.channel = v; }, clear: () => { S.q = ""; S.channel = "all"; S.issues = false; },
     pick: v => { S.pick = v; S.open = true; }, close: () => { S.open = false; }, copy: v => { copyText(v); return false; },
     copyIssues: () => { copyText(issues().map(f => `- [ ] **${sevWord[f.severity]}** ${cap1(f.title)} (${f.step})\n  ${f.fix}${f.ticket ? ` ${f.ticket.key}` : ""}`).join("\n")); return false; },
-    effect: () => { document.getElementById("effect").scrollIntoView(); return false; },
+    effect: () => { document.getElementById("effect").scrollIntoView({ block: "start" }); return false; },
     cell: v => { S.cell = v; S.open = true; },
     edit: v => edit(JSON.parse(v)),
     fixall: () => { for (let i = 0; i < 40; i++) { const d = T.apply(start(), S.edits), f = T.lint(d, D.sessions[shopOf(base())]["EEA/accept"], D.plan).map(g => fixesFor(g, d)).find(Boolean); if (!f) break; edit(f[1]); } },
@@ -443,9 +542,9 @@
     cause: v => { S.cause = S.cause === v ? null : v; S.shown = 50; }, more: () => { S.shown += 200; },
     csv: () => { const c = col(); save("orders.csv", [["order", "time", "region", "consent", "value", "refunded", "counted", "difference", "causes"], ...filtered().map(o => [o[0], clock(o[1]), D.regions[Object.keys(D.regions)[o[3]]], D.choices[o[4]], (o[2] / 100).toFixed(2), o[5] ? "yes" : "no", o[c], (Object.values(o[c + 1]).reduce((a, x) => a + x, 0) / 100).toFixed(2), Object.keys(o[c + 1]).join(" + ")])].map(r => r.map(csvCell).join(",")).join("\n") + "\n", "text/csv"); return false; },
     refunds: () => { save("refunds.ndjson", filtered().flatMap(o => o[10].map(tx => JSON.stringify({ client_id: o[11], events: [{ name: "refund", params: { transaction_id: tx, currency: D.plan.currency, value: o[2] / 100 } }] }) + "\n")).join(""), "application/x-ndjson"); return false; },
-    ticket: v => { S.ticket = v; if (view !== "monitor") location.hash = "#monitor"; }, openNight: v => {
+    ticket: v => { S.ticket = v; S.open = true; if (view === "monitor") return; S.status = "all"; goTo = true; location.hash = "#monitor"; return false; }, openNight: v => {
       S.night = Number(v); S.pick = S.cell = null; S.base = D.nights[v].version; S.from = S.file = null; S.edits = []; S.redo = [];
-      if (view === "monitor" || view === "settings") { location.hash = "#session?night=" + v; return false; }
+      if (view !== "session" && view !== "consent") { location.hash = "#session?night=" + v; return false; }
     }
   };
   const ON = {
@@ -469,7 +568,7 @@
     const menu = document.querySelector(".menu[open]");
     if (menu && !menu.contains(ev.target)) menu.open = false;
     const el = ev.target.closest("[data-act]");
-    if (!el || !(app.contains(el) || tapeEl.contains(el)) || el.disabled || (ev.target.closest("a") && !ev.target.closest("a[data-act]"))) return;
+    if (!el || !app.contains(el) || el.disabled || (ev.target.closest("a") && !ev.target.closest("a[data-act]"))) return;
     if (el.dataset.act === "open") return;
     if (el.tagName === "A") ev.preventDefault();
     if (ACT[el.dataset.act](el.dataset.v) !== false) render();
@@ -477,6 +576,11 @@
   document.addEventListener("change", ev => { const f = ON[ev.target.dataset.on]; if (f && f(ev.target) !== false) render(); });
   document.addEventListener("input", ev => { const k = ev.target.dataset.on; if (k === "q" || k === "oq") { S[k] = ev.target.value; S.shown = 50; render(); } });
   document.addEventListener("keydown", ev => {
+    if (ev.key === "Tab" && S.open && drawer()) {
+      const all = [...app.querySelectorAll(".split.open .side :is(a, button, summary, select)")], i = all.indexOf(document.activeElement);
+      if (all.length && (i < 0 || (ev.shiftKey ? i === 0 : i === all.length - 1))) { ev.preventDefault(); all[ev.shiftKey ? all.length - 1 : 0].focus(); }
+      return;
+    }
     if (ev.key === "Escape") { const m = document.querySelector(".menu[open]"); if (m) m.open = false; else if (S.open) { S.open = false; render(); } return; }
     const b = ev.target;
     if (b.dataset && b.dataset.act === "open" && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); b.querySelector("input").click(); return; }
@@ -487,16 +591,17 @@
       const next = to.querySelector("button");
       next.focus();
       ACT[to.dataset.act](to.dataset.v);
-      if (innerWidth < 1024) S.open = false;
+      if (drawer()) S.open = false;
       render();
       const now = document.activeElement; if (now && now.scrollIntoView) now.scrollIntoView({ block: "nearest" });
     } else if (ev.key === "/" && !/INPUT|SELECT/.test(b.tagName)) { const s = app.querySelector("input[type=search]"); if (s) { ev.preventDefault(); s.focus(); } }
     else if (view === "container" && (ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "z") { const k = ev.shiftKey ? "redo" : "undo"; if (S[ev.shiftKey ? "redo" : "edits"].length) { ev.preventDefault(); ACT[k](); render(); } }
   });
   const store = { get: () => { try { return localStorage.getItem("ta-theme"); } catch (e) { return null; } }, set: v => { try { localStorage.setItem("ta-theme", v); } catch (e) { /* private mode */ } } };
-  const paint = () => { document.documentElement.dataset.theme = store.get() || "dark"; };
+  const paint = () => { document.documentElement.dataset.theme = store.get() || "light"; };
   document.getElementById("theme").addEventListener("click", () => { store.set(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); paint(); });
-  addEventListener("hashchange", () => { S.open = false; read(); render(); if (location.hash !== "#app") scrollTo(0, 0); reveal(); });
+  let goTo = false;
+  addEventListener("hashchange", () => { S.open = goTo; goTo = false; read(); render(); if (location.hash !== "#app") scrollTo(0, 0); reveal(); });
   /* a linked issue starts in view */
   function reveal() { const row = S.open && app.querySelector("tr.on"); if (row) row.scrollIntoView({ block: "center" }); }
   paint(); read(); render(); reveal();

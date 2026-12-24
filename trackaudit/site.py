@@ -79,9 +79,11 @@ def build(out: Path, data: dict | None = None) -> Path:
     data = payload() if data is None else data
     engine, app = ((WEB / f).read_text(encoding="utf-8") for f in ("engine.js", "app.js"))
     sha = lambda s: "'sha256-" + base64.b64encode(hashlib.sha256(s.encode()).digest()).decode() + "'"  # noqa: E731
-    csp = f"default-src 'none'; script-src {sha(engine)} {sha(app)}; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
+    csp = f"default-src 'none'; script-src {sha(engine)} {sha(app)}; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"
     html = (WEB / "app.html").read_text(encoding="utf-8")
-    parts = {"/*CSP*/": csp, "/*CSS*/": (WEB / "app.css").read_text(encoding="utf-8"), "/*ENGINE*/": engine, "/*APP*/": app,
+    font = base64.b64encode((WEB / "fonts" / "manrope-latin-wght-normal.woff2").read_bytes()).decode()
+    face = f'@font-face{{font-family:"Manrope Variable";src:url(data:font/woff2;base64,{font}) format("woff2");font-weight:200 800;font-display:swap}}\n'
+    parts = {"/*CSP*/": csp, "/*FONT*/": face, "/*ICONS*/": (WEB / "icons.svg").read_text(encoding="utf-8"), "/*CSS*/": (WEB / "app.css").read_text(encoding="utf-8"), "/*ENGINE*/": engine, "/*APP*/": app,
              "/*DATA*/": json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")}
     for mark, text in parts.items():
         head, _, tail = html.partition(mark)

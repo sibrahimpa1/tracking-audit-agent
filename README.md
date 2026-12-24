@@ -4,17 +4,19 @@ Tally audits GA4, GTM and Meta tracking on an online shop. It walks the funnel i
 
 **[Open the live demo](https://sibrahimpa1.github.io/tracking-audit-agent/)**
 
-![A recorded session with its events, issues and payloads](docs/screenshots/session.png)
+![Tracking health over a week, with the GTM releases that moved it](docs/screenshots/overview.png)
 
 An open-source MVP. The shop "Fernhill Goods", its orders and its containers are made up.
 
 ## What it does
 
-- **Session.** A network panel for tracking: each push and hit on a time axis, the payload next to the plan, the tag that sent it, and the server event Meta pairs it with.
+- **Event flow.** What the site pushed, the tag that reacted and what GA4 or Meta received, page by page, with pass or fail on each path. Any step opens its payload next to the plan.
 - **Consent.** Visitors from the EEA, California and other US states, with every banner answer and Global Privacy Control. A leak is an event sent without permission. A loss is an event held back although the region's rule allowed it.
 - **Container.** Edit a GTM container, or open an export, and see the effect at once: issues fixed and introduced, leaks, and purchases per 100 orders. The draft downloads as a GTM import file.
 - **Revenue.** Every order matched to the purchases GA4 and Meta counted. The difference splits into causes that add up to the cent, and duplicates export as GA4 refund events.
-- **Monitor.** Nightly audits, tickets that close only when the problem is gone, and regressions traced to the GTM version that caused them.
+- **Tickets.** Nightly audits, tickets that close only when the problem is gone, and regressions traced to the GTM version that caused them.
+
+![Each event from the site through its tag to GA4 or Meta](docs/screenshots/session.png)
 
 ![A container change that would double purchases](docs/screenshots/container.png)
 
@@ -70,7 +72,7 @@ site in Chrome → recording (pushes, clicks, consent) → replay through a cont
 - An audit opens only the shops on the operator's list, so the API can't be used to reach files or internal addresses.
 - Personal data is masked before a finding is stored, sent to Slack or given to the model.
 - Jobs hold a lease. If a worker dies, another takes over, and a late result can't overwrite the new one.
-- The page loads nothing from other hosts, and its content policy allows only its own two scripts. An export opened in the page stays in the browser.
+- The page loads nothing from other hosts, and its content policy allows only its own two scripts and the font inside the file. An export opened in the page stays in the browser.
 - CSV exports neutralise spreadsheet formulas.
 
 ## The planted bugs
@@ -97,4 +99,4 @@ A test checks that the audit finds these and nothing else. `shop-fixed/` has all
 - The visitor mix and region rules are defaults for the demo. They are not legal advice.
 - The browser and Slack are connected. GTM, GA4, Meta, shop orders and Jira run as mocks in the demo and are off in the service until a client is added.
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The Manrope font is under the SIL Open Font License and the Lucide icons are under ISC.

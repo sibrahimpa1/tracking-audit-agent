@@ -52,10 +52,10 @@ def opened(path, width=1400, height=900):
             b.close()
 
 
-ROUTES = {"overview": "session", "findings": "session", "finding/F-03": "session", "finding/G-01": "container", "timeline": "session", "funnel": "session", "meta": "session", "checklist": "session",
+ROUTES = {"overview": "overview", "findings": "session", "finding/F-03": "session", "finding/G-01": "container", "timeline": "session", "funnel": "session", "meta": "session", "checklist": "session",
           "gtm": "container", "compare": "monitor", "monitoring": "monitor", "plan": "settings/plan", "admin": "settings/jobs", "session": "session", "consent": "consent", "container": "container",
           "revenue": "revenue", "monitor": "monitor", "settings/access": "settings/access", "settings/integrations": "settings/integrations", "settings/audit": "settings/audit",
-          "settings/logs": "settings/logs", "settings/schedule": "settings/schedule", "nope": "session", "%E0%A4%A": "session", "container?edits=[{]": "container", "settings/constructor": "settings/plan"}
+          "settings/logs": "settings/logs", "settings/schedule": "settings/schedule", "nope": "overview", "%E0%A4%A": "overview", "container?edits=[{]": "container", "settings/constructor": "settings/plan"}
 
 
 @pytest.mark.parametrize("width,height", [(1400, 900), (1024, 768), (390, 844)])
@@ -114,7 +114,7 @@ def test_session_and_container_flows(tmp_path, data):
         page.fill("input[type=search]", "zzz")
         page.click("text=Clear the filters")
         page.select_option("[data-on=choice]", "reject")
-        assert "sent without consent" in text("tbody").lower()
+        assert "sent without consent" in text(".pane").lower()
         # fix, undo, redo, and open the same draft from its address
         go(page, "container?base=40", ".verdict")
         page.click("text=Fix all")
