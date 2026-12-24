@@ -41,7 +41,7 @@ pip install playwright
 python -m trackaudit.sitewalk funnels/example.json
 ```
 
-Add `--claude` with `ANTHROPIC_API_KEY` set to have Claude write the explanations. The demo uses recorded ones.
+Add `--claude` with `ANTHROPIC_API_KEY` set to have Claude write the explanations. The demo uses sample ones.
 
 The service (API and worker):
 
