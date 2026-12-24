@@ -4,7 +4,8 @@ const input = JSON.parse(require("fs").readFileSync(0, "utf8"));
 const { base, sessions, plan, server, policy, mix } = input;
 const run = c => {
   if (c.kind === "audit") return T.audit(c.capture, plan);
-  if (c.kind === "capi") return T.capi(c.capture, server);
+  if (c.kind === "capi") return T.capi(c.capture, c.server || server);
+  if (c.kind === "open") return { draft: T.apply(c.container, c.edits), lint: T.lint(c.container, sessions[c.shop]["EEA/accept"], plan) };
   if (c.kind === "simulate") return T.simulate(base[c.version], sessions[c.shop][c.visitor]).steps.map(s => ({ hits: s.hits, pixel: s.pixel, blocked: s.blocked, consent: s.consent }));
   if (c.kind === "lint") return T.lint(base[c.version], sessions[c.shop]["EEA/accept"], plan);
   if (c.kind === "diff") return T.diff(base[c.from], base[c.to]);

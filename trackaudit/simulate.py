@@ -151,6 +151,30 @@ def received(capture: dict) -> dict:
     return {**capture, "steps": [{**s, "pushed": s["dataLayer"], "dataLayer": [{**h["params"], "event": h["en"]} for h in s["hits"]]} for s in capture["steps"]]}
 
 
+def _strings(o):
+    if isinstance(o, str):
+        yield o
+    for v in o.values() if isinstance(o, dict) else o if isinstance(o, list) else ():
+        yield from _strings(v)
+
+
+def in_use(cv: dict) -> tuple:
+    """(trigger IDs, variable names) something in the container needs: firing triggers, exceptions,
+    triggers inside a trigger group, and variables read by tags, by those triggers or by each other."""
+    ids = {i for t in cv.get("tag", []) for k in ("firingTriggerId", "blockingTriggerId") for i in t.get(k, [])}
+    parts = [t for t in cv.get("trigger", []) if t.get("type") == "TRIGGER_GROUP" and t["triggerId"] in ids]
+    ids |= {x.get("value") for t in parts for p in t.get("parameter", []) for x in p.get("list", []) if x.get("type") == "TRIGGER_REFERENCE"}
+    todo = [cv.get("tag", []), [t for t in cv.get("trigger", []) if t["triggerId"] in ids], cv.get("zone", []), cv.get("transformation", [])]
+    by_name, used = {v["name"]: v for v in cv.get("variable", [])}, set()
+    while todo:
+        for s in _strings(todo.pop()):
+            for n in VAR.findall(s):
+                if n in by_name and n not in used:
+                    used.add(n)
+                    todo.append(by_name[n].get("parameter", []))
+    return ids, used
+
+
 def unsupported(container: dict) -> list:
     """Parts of the container the replay leaves out."""
     cv, out = container["containerVersion"], []

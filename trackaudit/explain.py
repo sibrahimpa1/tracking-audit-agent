@@ -51,6 +51,15 @@ class ClaudeExplainer:
         return "".join(b.text for b in r.content if b.type == "text").strip()
 
 
+NUMBER = re.compile(r"\d[\d.,]*")
+
+
+def _amount(num: str) -> str:
+    """The number without the punctuation around it, so 49.90 and 49.9 are the same."""
+    num = num.rstrip("%.,")
+    return num.rstrip("0").rstrip(".") if "." in num else num
+
+
 def check(text: str, finding: dict, known_events: set) -> list:
     problems = []
     if not text:
@@ -61,9 +70,9 @@ def check(text: str, finding: dict, known_events: set) -> list:
         looks_like_event = tok not in known_events and (tok.endswith(("_view", "_info", "_cart", "_item", "_list")) or tok in {"add_to_basket", "checkout_complete", "order_complete"})
         if looks_like_event:
             problems.append(f"mentions '{tok}', which is neither planned nor captured")
-    source = json.dumps(finding)
+    source = {_amount(n) for n in NUMBER.findall(json.dumps(finding, ensure_ascii=False))}
     for num in re.findall(r"\b\d[\d.,]*%?", text):
-        if num.rstrip("%.,") not in source:
+        if _amount(num) not in source:
             problems.append(f"number '{num}' is not in the finding or its evidence")
     if len(text.split()) > MAX_WORDS:
         problems.append(f"{len(text.split())} words, limit {MAX_WORDS}")

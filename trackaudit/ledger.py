@@ -97,7 +97,8 @@ def reconcile(orders: list, rows: list, vendor: str = "ga4", policy: dict | None
             extra = sum(r["value"] for r in mine) - first["value"]
             if len(mine) > 1:
                 effects["duplicate"] = extra
-        out.append({"id": o["id"], "count": len(mine), "effects": effects, "extra": [str(r["id"]) for r in mine if r is not first]})
+        out.append({"id": o["id"], "count": len(mine), "effects": effects, "extra": [str(r["id"]) for r in mine if r is not first],
+                    "extra_cents": [r["value"] for r in mine if r is not first]})
     net = sum(0 if o["refunded"] else o["value"] for o in orders)
     names = GA4_CAUSES if vendor == "ga4" else META_CAUSES
     causes = {k: {"cents": 0, "orders": 0} for k in names}
@@ -113,14 +114,14 @@ def reconcile(orders: list, rows: list, vendor: str = "ga4", policy: dict | None
 
 
 def refund_events(orders: list, result: dict, currency: str = "EUR") -> list:
-    """GA4 Measurement Protocol bodies that refund each duplicate under the ID it was counted with.
+    """GA4 Measurement Protocol bodies that refund each duplicate under the ID and for the amount it was counted with.
     A duplicate that reused the order's own ID is left out: a refund would hit the real purchase too."""
     by_id, out = {o["id"]: o for o in orders}, []
     for x in result["orders"]:
-        for tx in x["extra"]:
+        for tx, counted in zip(x["extra"], x.get("extra_cents") or [by_id[x["id"]]["value"]] * len(x["extra"])):
             if tx != x["id"] and by_id[x["id"]].get("client_id"):
                 out.append({"client_id": by_id[x["id"]]["client_id"], "events": [
-                    {"name": "refund", "params": {"transaction_id": tx, "currency": currency, "value": by_id[x["id"]]["value"] / 100}}]})
+                    {"name": "refund", "params": {"transaction_id": tx, "currency": currency, "value": counted / 100}}]})
     return out
 
 

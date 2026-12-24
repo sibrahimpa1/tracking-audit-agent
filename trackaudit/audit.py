@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote
 
+from .simulate import _text
+
 ROOT = Path(__file__).resolve().parent.parent
 SEVERITY = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 SNAKE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
@@ -44,7 +46,7 @@ def _type_ok(value, kind: str, plan: dict) -> bool:
     if kind == "number":
         return isinstance(value, (int, float)) and not isinstance(value, bool)
     if kind == "currency":
-        return isinstance(value, str) and bool(CURRENCY.match(value))
+        return isinstance(value, str) and bool(CURRENCY.fullmatch(value))
     if kind == "items":
         return isinstance(value, list) and len(value) > 0
     return True
@@ -72,6 +74,9 @@ def audit(capture: dict, plan: dict | None = None) -> dict:
     seen_tx: dict = {}
     seen_hits: dict = {}
 
+    def same(ev, tx):  # an ID can be anything a site puts there, a list included
+        return json.dumps([ev, tx], sort_keys=True)
+
     def add(*a, **k):
         found.append(Finding(*a, **k))
 
@@ -89,7 +94,7 @@ def audit(capture: dict, plan: dict | None = None) -> dict:
                         f"The page pushes '{ev}'. GA4 only recognises '{near}', so this step is missing from ecommerce reports.",
                         f"Rename the dataLayer event '{ev}' to '{near}' and update the GTM trigger that listens for it.",
                         {"push": p})
-                elif not SNAKE.match(ev):
+                elif not SNAKE.fullmatch(ev):
                     add("event_name_format", "medium", name, ev, f"'{ev}' is not a valid GA4 event name",
                         "GA4 event names are snake_case, start with a letter and have at most 40 characters.",
                         f"Rename '{ev}' to snake_case.", {"push": p})
@@ -139,11 +144,11 @@ def audit(capture: dict, plan: dict | None = None) -> dict:
             if key:
                 for p in _events({"dataLayer": step.get("pushed", step["dataLayer"])}):
                     if p["event"] == ev and key in p:
-                        seen_tx.setdefault((ev, p[key]), []).append(name)
-                ids = {p[key] for p in step.get("pushed", step["dataLayer"]) if p.get("event") == ev and key in p}
+                        seen_tx.setdefault(same(ev, p[key]), (ev, p[key], []))[2].append(name)
+                ids = {same(ev, p[key]) for p in step.get("pushed", step["dataLayer"]) if p.get("event") == ev and key in p}
                 sent = [h for h in step["hits"] if h["en"] == ev]
                 if len(ids) == 1 and len(sent) > 1:
-                    seen_hits.setdefault((ev, next(iter(ids))), []).extend(sent)
+                    seen_hits.setdefault(next(iter(ids)), []).extend(sent)
         # 5. PII in any push, or in a hit that a tag filled from elsewhere
         flagged = set()
         for p in pushes + [{"event": h["en"], **(h.get("params") or {})} for h in step["hits"]]:
@@ -161,18 +166,18 @@ def audit(capture: dict, plan: dict | None = None) -> dict:
                     f"A GA4 hit for '{h['en']}' left the browser while analytics_storage was '{h['consent']}'. Under consent mode v2 this hit should wait or be cookieless.",
                     "Make the GA4 config tag wait for the consent update (consent initialization trigger, 'require additional consent: analytics_storage').",
                     {"hit": h})
-    for (ev, tx), steps in seen_tx.items():
-        sent = seen_hits.get((ev, tx), [])
+    for k, (ev, raw, steps) in seen_tx.items():
+        sent, tx = seen_hits.get(k, []), _text(raw)
         n = max(len(steps), len(sent))
         if n > 1:
-            ids = sorted({str((h.get("params") or {}).get(expected[ev]["once_per"], "")) for h in sent})
+            ids = sorted({_text((h.get("params") or {}).get(expected[ev]["once_per"])) for h in sent})
             tags = [h["tag"] for h in sent if h.get("tag")]
             renamed = len(ids) > 1
             add("duplicate_event", "critical", steps[0], ev, f"'{ev}' is sent {n} times for {tx}",
                 f"GA4 receives {n} hits for the order '{tx}'" + (f" under different IDs ({', '.join(ids)}), so it can't tell they are one order" if renamed else "")
                 + f". Its revenue is counted {n} times.",
                 f"Send {ev} once: " + (f"pause '{tags[-1]}' in GTM." if len(set(tags)) > 1 else "remove the second listener, and guard on transaction_id (cookie or sessionStorage)."),
-                {"transaction_id": tx, "count": n, **({"sent_as": ids} if ids else {}), **({"tags": tags} if tags else {})})
+                {"transaction_id": raw, "count": n, **({"sent_as": ids} if ids else {}), **({"tags": tags} if tags else {})})
     found.sort(key=lambda f: (SEVERITY[f.severity], [s["step"] for s in capture["steps"]].index(f.step), f.rule))
     for i, f in enumerate(found, 1):
         f.id = f"F-{i:02d}"
@@ -182,7 +187,8 @@ def audit(capture: dict, plan: dict | None = None) -> dict:
     score = health(counts)
     for f in found:  # evidence ends up in reports, tickets and the model prompt
         f.evidence = redact(f.evidence, plan)
-        f.detail = redact(f.detail, plan)
+        for k in ("title", "detail", "fix", "event"):
+            setattr(f, k, redact(getattr(f, k), plan))
     return {"findings": [f.to_dict() for f in found], "counts": counts, "health": score,
             "events_checked": planned, "events_clean": max(0, clean)}
 

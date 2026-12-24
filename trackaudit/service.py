@@ -96,6 +96,7 @@ class Service:
                 self.s.set_setting(k, v)
         self.jobs.handler("audit.nightly")(lambda p, j: self._audit(p))
         self.jobs.handler("ticket.sync")(lambda p, j: self._ticket(p))
+        self.jobs.handler("ticket.comment")(lambda p, j: self.adapters["Jira"].call("comment", key=p["key"], text=p["text"]))
         self.jobs.handler("recon.daily")(lambda p, j: self._recon(p))
         self.jobs.handler("notify")(lambda p, j: self.adapters["Slack"].call("send", channel=self.s.setting("alert_channel"), text=slack_text(p["text"])))
 
@@ -145,8 +146,8 @@ class Service:
             ended = self._end_acceptances(tickets)
             for k, f in found.items():
                 t = tickets.get(k)
-                if t is None or t["_status"] == "closed":
-                    self.jobs.enqueue("ticket.sync", {"fp": k, "action": "reopen" if t else "open", "night": p["night"], "title": f["title"], "severity": f["severity"],
+                if t is None or t["_status"] in ("closed", "filing"):  # filing: Jira never confirmed it
+                    self.jobs.enqueue("ticket.sync", {"fp": k, "action": "reopen" if t and t["_status"] == "closed" else "open", "night": p["night"], "title": f["title"], "severity": f["severity"],
                                                       "fix": f["fix"], "detail": f["detail"], "rule": f["rule"], "step": f["step"]}, key=f"ticket:{k}:{p['night']}")
             for k, t in tickets.items():  # every ticket still open, not only last night's findings
                 if k not in found and t["_status"] != "closed":
@@ -182,6 +183,9 @@ class Service:
         t, action = self.s.get("ticket", p["fp"]), p["action"]
         if (t["_status"] if t else None) in {"open": ("open", "accepted"), "reopen": ("open", "accepted"), "close": (None, "closed")}[action]:
             return {"skipped": "already done"}
+        last = self.s.last("run")
+        if last and last["night"] != p["night"] and (p["fp"] in last["fingerprints"]) == (action == "close"):
+            return {"skipped": f"the {last['night']} audit says otherwise"}  # an old job, retried by hand
         if action == "open":
             if t is None:  # the number is saved before Jira hears about it, so a retry reuses it
                 key = f"{self.s.setting('ticket_project')}-{self.s.next_number('ticket', 101)}"
@@ -228,7 +232,7 @@ class Service:
         with self.s.tx():
             self.s.put("ticket", fprint, data, status="accepted", expect_version=t["_version"])
             self.audit.record(user, "finding.accepted", f"ticket:{t['key']}", {"reason": reason, "until": until}, USERS[user]["role"])
-        self.adapters["Jira"].call("comment", key=t["key"], text=reason)
+            self.jobs.enqueue("ticket.comment", {"key": t["key"], "text": reason}, key=f"comment:{t['key']}:{t['_version']}")
 
     # ---------------------------------------------------------------- reconciliation
     def run_recon(self, user, day):

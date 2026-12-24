@@ -19,16 +19,19 @@ def load_server(path: Path = ROOT / "recordings" / "capi_events.json") -> list:
 def check(capture: dict, server: list) -> dict:
     browser = [{**p, "step": s["step"]} for s in capture["steps"] for p in s.get("pixel", [])]
     rows, findings = [], []
-    used = set()
-    for b in browser:
-        same_name = [i for i, e in enumerate(server) if e["event_name"] == b["event_name"] and i not in used]
-        match = next((i for i in same_name if server[i]["event_id"] == b["event_id"]), None)
+    used, pairs = set(), {}
+    for n, b in enumerate(browser):  # equal IDs first, so an event without one can't take another's partner
+        i = next((i for i, e in enumerate(server) if i not in used and (e["event_name"], e["event_id"]) == (b["event_name"], b["event_id"])), None)
+        if i is not None:
+            used.add(i)
+            pairs[n] = i
+    for n, b in enumerate(browser):
+        match = pairs.get(n)
         if match is not None:
-            used.add(match)
             rows.append({"event": b["event_name"], "step": b["step"], "browser_id": b["event_id"],
                          "server_id": server[match]["event_id"], "status": "deduplicated"})
             continue
-        other = same_name[0] if same_name else None
+        other = next((i for i, e in enumerate(server) if i not in used and e["event_name"] == b["event_name"]), None)
         if other is not None:
             used.add(other)
             sid = server[other]["event_id"]

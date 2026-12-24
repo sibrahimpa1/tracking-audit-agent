@@ -3,9 +3,8 @@ a readable difference between two versions. web/engine.js has the same edits for
 from __future__ import annotations
 
 import copy
-import json
 
-from .simulate import BUILT_IN, CONSENT_DEFAULT, GA4_EVENT, HTML, param, table, trigger_event
+from .simulate import BUILT_IN, CONSENT_DEFAULT, GA4_EVENT, HTML, in_use, param, table, trigger_event
 
 ALL_PAGES = "2147479553"
 EVENT = r"^[A-Za-z][A-Za-z0-9_.]{0,39}$"
@@ -103,10 +102,9 @@ def apply(container: dict, edits: list) -> dict:
         elif do == "gpc":
             next(p for p in _defaults_tag(cv)["parameter"] if p["key"] == "honourGpc")["value"] = "true" if e.get("on") else "false"
         elif do == "tidy":
-            used = {i for t in cv["tag"] for i in t.get("firingTriggerId", [])}
-            cv["trigger"] = [t for t in cv["trigger"] if t["triggerId"] in used]
-            text = json.dumps(cv["tag"], ensure_ascii=False)
-            cv["variable"] = [v for v in cv["variable"] if "{{" + v["name"] + "}}" in text]
+            triggers, variables = in_use(cv)
+            cv["trigger"] = [t for t in cv["trigger"] if t["triggerId"] in triggers]
+            cv["variable"] = [v for v in cv["variable"] if v["name"] in variables]
         else:
             raise BadEdit(f"unknown edit {do!r}")
     return out

@@ -17,24 +17,43 @@ Needs `pip install playwright` and a Chromium (`playwright install chromium`, or
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 GA4_PATH = re.compile(r"/g/collect$")
+NUMBER = re.compile(r"-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?")
+FORM_PART = re.compile(r'form-data; name="([^"]+)"\r?\n\r?\n(.*?)\r?\n--', re.S)
+ITEM_KEYS = {"id": "item_id", "nm": "item_name", "br": "item_brand", "ca": "item_category", "c2": "item_category2", "c3": "item_category3", "c4": "item_category4", "c5": "item_category5",
+             "va": "item_variant", "pr": "price", "qt": "quantity", "cp": "coupon", "ds": "discount", "ln": "item_list_name", "li": "item_list_id", "lp": "index", "lo": "location_id", "af": "affiliation"}
 
 
 def _is_meta(url: str) -> bool:
     u = urlsplit(url)
-    return (u.hostname or "").endswith("facebook.com") and u.path.rstrip("/") == "/tr"
+    return bool(re.search(r"(^|\.)facebook\.com$", u.hostname or "")) and u.path.rstrip("/") == "/tr"
 
 
 def _number(v: str):
     """epn.* values are numbers, but the page sends them, so anything can be in there."""
-    try:
-        return float(v)
-    except ValueError:
+    if not NUMBER.fullmatch(v) or math.isinf(float(v)):
         return v
+    n = float(v)
+    return int(n) if n.is_integer() and abs(n) < 2**53 else n
+
+
+def _item(text: str) -> dict:
+    """One prN field: two-letter keys joined by '~', own parameters as k0<name>~v0<value>."""
+    out, names = {}, {}
+    for part in text.replace("~~", "\0").split("~"):
+        key, value = part[:2], part[2:].replace("\0", "~")
+        if key in ITEM_KEYS:
+            out[ITEM_KEYS[key]] = _number(value) if ITEM_KEYS[key] in ("price", "quantity", "discount", "index") else value
+        elif re.fullmatch(r"k\d", key):
+            names[key[1]] = value
+        elif re.fullmatch(r"v\d", key) and key[1] in names:
+            out[names[key[1]]] = value
+    return out
 
 
 def normalise(pushes: list) -> list:
@@ -80,19 +99,31 @@ def parse_ga4(url: str, body: str = "") -> list:
         fields = {**shared, **dict(parse_qsl(line))}
         if "en" not in fields:
             continue
-        params = {}
+        params, items = {}, []
         for k, v in fields.items():
             if k.startswith("ep."):
                 params[k[3:]] = v
             elif k.startswith("epn."):
                 params[k[4:]] = _number(v)
+            elif re.fullmatch(r"pr[0-9]{1,3}", k):
+                items.append((int(k[2:]), _item(v)))
+        if "cu" in fields:
+            params["currency"] = fields["cu"]
+        if items:
+            params["items"] = [item for _, item in sorted(items, key=lambda x: x[0])]
         hits.append({"en": fields["en"], "params": params, "consent": consent_from_gcs(fields.get("gcs")),
                      "tid": fields.get("tid")})
     return hits
 
 
-def parse_meta(url: str) -> dict | None:
-    q = dict(parse_qsl(urlsplit(url).query))
+def meta_fields(url: str, body: str = "") -> dict:
+    """The pixel sends short events in the address and long ones as a form."""
+    form = dict(FORM_PART.findall(body)) if "form-data; name=" in (body or "") else dict(parse_qsl(body or ""))
+    return {**dict(parse_qsl(urlsplit(url).query)), **form}
+
+
+def parse_meta(url: str, body: str = "") -> dict | None:
+    q = meta_fields(url, body)
     if "ev" not in q or q["ev"] == "PageView":
         return None
     return {"event_name": q["ev"], "event_id": q.get("eid"), "params": {k[3:-1]: v for k, v in q.items() if k.startswith("cd[")},
@@ -112,10 +143,11 @@ def walk(config: dict, chrome: str | None = None, headless: bool = True) -> dict
         hits, pixel = [], []
 
         def on_request(req):
+            body = (req.post_data_buffer or b"").decode("utf-8", "replace")
             if GA4_PATH.search(urlsplit(req.url).path):
-                hits.extend(parse_ga4(req.url, (req.post_data_buffer or b"").decode("utf-8", "replace")))
+                hits.extend(parse_ga4(req.url, body))
             elif _is_meta(req.url):
-                m = parse_meta(req.url)
+                m = parse_meta(req.url, body)
                 if m:
                     pixel.append(m)
 

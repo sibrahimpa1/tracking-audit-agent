@@ -76,7 +76,7 @@ def test_reconciliation_flags_the_days_and_links_the_tickets(run):
 def test_failures_retry(run):
     retried = {j["kind"]: j["attempts"] for j in run.jobs.list(limit=500) if j["attempts"] > 1}
     assert retried == {"audit.nightly": 2, "ticket.sync": 2}
-    assert run.jobs.counts() == {"done": 39}
+    assert run.jobs.counts() == {"done": 40}
 
 
 def test_audit_chain(run):

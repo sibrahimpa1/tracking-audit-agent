@@ -42,7 +42,7 @@ def _orders(svc) -> list:
         b = svc.s.get("ledger", day)
         for o, g, m in zip(b["orders"], b["ga4"]["orders"], b["meta"]["orders"]):
             rows.append([o["id"], round((o["at"] - DAY0) / 60), o["value"], regions.index(o["region"]), o["choice"], int(o["refunded"]),
-                         g["count"], g["effects"], m["count"], m["effects"], g["extra"], o["client_id"]])
+                         g["count"], g["effects"], m["count"], m["effects"], [[tx, c] for tx, c in zip(g["extra"], g["extra_cents"]) if tx != o["id"]], o["client_id"]])
     return rows
 
 

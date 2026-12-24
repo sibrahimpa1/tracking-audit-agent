@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .simulate import CONSENT_DEFAULT, GA4_EVENT, GOOGLE_TAG, param, table, trigger_event
+from .simulate import CONSENT_DEFAULT, GA4_EVENT, GOOGLE_TAG, in_use, param, table, trigger_event
 
 ROOT = Path(__file__).resolve().parent.parent
 PII = {"email", "user_email", "phone", "first_name", "last_name", "address"}
@@ -94,14 +94,13 @@ def check(container: dict, capture: dict, plan: dict) -> dict:
                 f"In {t['name']!r} > Advanced > Consent settings, require additional consent for ad_storage.",
                 {"tag": t["name"], "type": t["type"], "consentStatus": t.get("consentSettings", {}).get("consentStatus")})
     # unused triggers and variables
-    used_triggers = {i for t in tags for i in t.get("firingTriggerId", [])}
+    used_triggers, used_variables = in_use(cv)
     for t in triggers:
         if t["triggerId"] not in used_triggers:
             add("gtm_unused", "low", f"trigger {t['name']!r} is not used by any tag", "Unused triggers make the container harder to reason about.",
                 "Delete it.", {"trigger": t["name"]})
-    text = json.dumps(tags)
     for v in variables:
-        if "{{" + v["name"] + "}}" not in text:
+        if v["name"] not in used_variables:
             add("gtm_unused", "low", f"variable {v['name']!r} is not used by any tag", "Unused variables make the container harder to reason about.",
                 "Delete it.", {"variable": v["name"]})
     order = {"critical": 0, "high": 1, "medium": 2, "low": 3}

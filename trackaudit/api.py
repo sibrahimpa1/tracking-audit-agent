@@ -15,7 +15,7 @@ import os
 from typing import Optional
 
 try:
-    from fastapi import Depends, FastAPI, Header, HTTPException, Request
+    from fastapi import Depends, FastAPI, Header, HTTPException, Path, Request
     from fastapi.responses import JSONResponse, Response
     from pydantic import BaseModel, Field
 except ImportError:  # pragma: no cover
@@ -158,7 +158,7 @@ def make_app(svc, tokens=None, dev_auth=False):
     def tickets(user: str = Depends(reader)):
         return svc.s.list("ticket")
 
-    @app.post("/api/tickets/{fprint}/accept")
+    @app.post("/api/tickets/{fprint:path}/accept")
     def accept(fprint: str, body: AcceptIn, user: str = Depends(who)):
         guard(svc.accept, user, fprint, body.reason, body.until)
         return svc.s.get("ticket", fprint)
@@ -212,7 +212,7 @@ def make_app(svc, tokens=None, dev_auth=False):
         return svc.jobs.list("dead")
 
     @app.post("/api/errors/{job_id}/{what}")
-    def error_action(job_id: int, what: str, user: str = Depends(who)):
+    def error_action(what: str, job_id: int = Path(ge=1, le=2**63 - 1), user: str = Depends(who)):
         if what not in ("retry", "drop"):
             raise HTTPException(404, "Use retry or drop.")
         guard(svc.error_action, user, job_id, what)

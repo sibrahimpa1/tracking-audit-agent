@@ -99,6 +99,15 @@
     Object.assign({}, s, runPage(container.containerVersion, s, capture.region || "EEA", capture.gpc || false))) });
   const received = capture => Object.assign({}, capture, { steps: capture.steps.map(s =>
     Object.assign({}, s, { pushed: s.dataLayer, dataLayer: s.hits.map(h => Object.assign({}, h.params, { event: h.en })) })) });
+  const strings = o => typeof o === "string" ? [o] : o && typeof o === "object" ? Object.values(o).flatMap(strings) : [];
+  /* triggers and variables something in the container needs, exceptions and trigger groups included */
+  function inUse(cv) {
+    const tags = cv.tag || [], triggers = cv.trigger || [], ids = new Set(tags.flatMap(t => [...(t.firingTriggerId || []), ...(t.blockingTriggerId || [])]));
+    triggers.filter(t => t.type === "TRIGGER_GROUP" && ids.has(t.triggerId)).forEach(t => (t.parameter || []).forEach(p => (p.list || []).forEach(x => { if (x.type === "TRIGGER_REFERENCE") ids.add(x.value); })));
+    const todo = [tags, triggers.filter(t => ids.has(t.triggerId)), cv.zone || [], cv.transformation || []], byName = new Map((cv.variable || []).map(v => [v.name, v])), used = new Set();
+    while (todo.length) strings(todo.pop()).forEach(s => { for (const m of s.matchAll(/\{\{([^{}]+)\}\}/g)) if (byName.has(m[1]) && !used.has(m[1])) { used.add(m[1]); todo.push(byName.get(m[1]).parameter || []); } });
+    return [ids, used];
+  }
   function unsupported(container) {
     const cv = container.containerVersion, out = [];
     (cv.tag || []).forEach(t => {
@@ -171,9 +180,9 @@
       } else if (e.do === "gpc") {
         defaultsTag(cv).parameter.find(p => p.key === "honourGpc").value = e.on ? "true" : "false";
       } else if (e.do === "tidy") {
-        const used = new Set(cv.tag.flatMap(t => t.firingTriggerId || [])), all = JSON.stringify(cv.tag);
-        cv.trigger = cv.trigger.filter(t => used.has(t.triggerId));
-        cv.variable = cv.variable.filter(v => all.includes(`{{${v.name}}}`));
+        const [ids, names] = inUse(cv);
+        cv.trigger = cv.trigger.filter(t => ids.has(t.triggerId));
+        cv.variable = cv.variable.filter(v => names.has(v.name));
       } else throw new BadEdit(`unknown edit ${repr(e.do)}`);
     }
     return out;
@@ -295,10 +304,9 @@
       names.forEach(ev => {
         const key = expected[ev].once_per, pushed = s.pushed || s.dataLayer;
         if (!key) return;
-        const mine = pushed.filter(p => p.event === ev && has(p, key)), sent = s.hits.filter(h => h.en === ev), ids = new Set(mine.map(p => p[key]));
-        const id = tx => JSON.stringify([ev, tx]);
+        const mine = pushed.filter(p => p.event === ev && has(p, key)), sent = s.hits.filter(h => h.en === ev), id = tx => JSON.stringify([ev, tx]), ids = new Set(mine.map(p => id(p[key])));
         mine.forEach(p => { const k = id(p[key]); if (!seenTx.has(k)) seenTx.set(k, []); seenTx.get(k).push(name); });
-        if (ids.size === 1 && sent.length > 1) { const k = id([...ids][0]); seenHits.set(k, (seenHits.get(k) || []).concat(sent)); }
+        if (ids.size === 1 && sent.length > 1) { const k = [...ids][0]; seenHits.set(k, (seenHits.get(k) || []).concat(sent)); }
       });
       const flagged = new Set();
       [...pushes, ...s.hits.map(h => Object.assign({ event: h.en }, h.params || {}))].forEach(p => flatten(p, "", []).forEach(([k, v]) => {
@@ -314,9 +322,9 @@
       });
     });
     seenTx.forEach((steps, k) => {
-      const [ev, tx] = JSON.parse(k), sent = seenHits.get(k) || [], n = Math.max(steps.length, sent.length);
+      const [ev, raw] = JSON.parse(k), tx = text(raw), sent = seenHits.get(k) || [], n = Math.max(steps.length, sent.length);
       if (n < 2) return;
-      const ids = [...new Set(sent.map(h => String((h.params || {})[expected[ev].once_per] || "")))].sort(), tags = sent.filter(h => h.tag).map(h => h.tag), evidence = { transaction_id: tx, count: n };
+      const ids = [...new Set(sent.map(h => text((h.params || {})[expected[ev].once_per])))].sort(), tags = sent.filter(h => h.tag).map(h => h.tag), evidence = { transaction_id: raw, count: n };
       if (ids.length) evidence.sent_as = ids;
       if (tags.length) evidence.tags = tags;
       add("duplicate_event", "critical", steps[0], ev, `'${ev}' is sent ${n} times for ${tx}`,
@@ -325,25 +333,28 @@
     });
     const order = capture.steps.map(s => s.step);
     found.sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || order.indexOf(a.step) - order.indexOf(b.step) || (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0));
-    found.forEach((f, i) => { f.id = "F-" + String(i + 1).padStart(2, "0"); f.evidence = redact(f.evidence, plan); f.detail = redact(f.detail, plan); });
+    found.forEach((f, i) => { f.id = "F-" + String(i + 1).padStart(2, "0"); f.evidence = redact(f.evidence, plan); ["title", "detail", "fix", "event"].forEach(k => { f[k] = redact(f[k], plan); }); });
     return { findings: found, counts: countOf(found), health: health(countOf(found)) };
   }
 
   /* ---------------------------------------------------------------- Meta: pixel against server */
   function capi(capture, server) {
-    const rows = [], findings = [], used = new Set();
+    const rows = [], findings = [], used = new Set(), pairs = new Map(), free = f => { const i = server.findIndex((e, j) => !used.has(j) && f(e)); return i < 0 ? undefined : i; };
+    /* equal IDs first, so an event without one can't take another's partner */
+    capture.steps.forEach(s => (s.pixel || []).forEach(b => { const i = free(e => e.event_name === b.event_name && e.event_id === b.event_id); if (i !== undefined) { used.add(i); pairs.set(b, i); } }));
     capture.steps.forEach(s => (s.pixel || []).forEach(b => {
-      const same = server.map((e, i) => i).filter(i => server[i].event_name === b.event_name && !used.has(i)), match = same.find(i => server[i].event_id === b.event_id);
+      const match = pairs.get(b);
       const row = (server_id, status) => rows.push({ event: b.event_name, step: s.step, browser_id: b.event_id, server_id, status });
-      if (match !== undefined) { used.add(match); return row(server[match].event_id, "deduplicated"); }
-      if (!same.length) return row(null, "browser only");
-      used.add(same[0]);
-      const sid = server[same[0]].event_id;
+      if (match !== undefined) return row(server[match].event_id, "deduplicated");
+      const other = free(e => e.event_name === b.event_name);
+      if (other === undefined) return row(null, "browser only");
+      used.add(other);
+      const sid = server[other].event_id;
       row(sid, "counted twice");
       findings.push({ rule: "capi_dedup", severity: b.event_name === "Purchase" ? "critical" : "high", step: s.step, event: b.event_name, title: `Meta ${b.event_name} is counted twice (pixel + CAPI)`,
         detail: b.event_id ? `The browser sends eventID '${b.event_id}' and the server sends '${sid}'. They differ, so Meta keeps both.` : `The browser ${b.event_name} has no eventID, so Meta cannot match it to the server event '${sid}'.`,
         fix: b.event_id ? `Generate one ID per ${b.event_name} and send it from both sides (e.g. the server's '${sid}' format).` : `Pass {eventID: '${sid}'} (the same ID the server sends) as the fourth argument to fbq('track', '${b.event_name}').`,
-        evidence: { pixel: { event_name: b.event_name, event_id: b.event_id }, server: server[same[0]] } });
+        evidence: { pixel: { event_name: b.event_name, event_id: b.event_id }, server: server[other] } });
     }));
     server.forEach((e, i) => { if (!used.has(i)) rows.push({ event: e.event_name, step: "-", browser_id: null, server_id: e.event_id, status: "server only" }); });
     return { rows, findings };
@@ -397,9 +408,9 @@
         "Google tags adjust to consent mode on their own; custom HTML tags such as a Meta pixel do not. This one fires on every page whatever the visitor chose.",
         `In ${repr(t.name)} > Advanced > Consent settings, require additional consent for ad_storage.`, { tag: t.name, type: t.type, consentStatus: status === undefined ? null : status });
     });
-    const used = new Set(tags.flatMap(t => t.firingTriggerId || [])), all = JSON.stringify(tags);
+    const [used, read] = inUse(cv);
     triggers.forEach(t => { if (!used.has(t.triggerId)) add("gtm_unused", "low", `trigger ${repr(t.name)} is not used by any tag`, "Unused triggers make the container harder to reason about.", "Delete it.", { trigger: t.name }); });
-    variables.forEach(v => { if (!all.includes(`{{${v.name}}}`)) add("gtm_unused", "low", `variable ${repr(v.name)} is not used by any tag`, "Unused variables make the container harder to reason about.", "Delete it.", { variable: v.name }); });
+    variables.forEach(v => { if (!read.has(v.name)) add("gtm_unused", "low", `variable ${repr(v.name)} is not used by any tag`, "Unused variables make the container harder to reason about.", "Delete it.", { variable: v.name }); });
     out.sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
     out.forEach((f, i) => { f.id = "G-" + String(i + 1).padStart(2, "0"); });
     return out;
@@ -408,7 +419,7 @@
   /* ---------------------------------------------------------------- preview */
   const keyOf = f => `${f.rule}:${f.step}:${f.event}`;
   function outcome(container, sessions, plan, server, policy, mix, reference) {
-    const names = Object.keys(sessions), runs = Object.fromEntries(names.map(k => [k, simulate(container, sessions[k])])), ref = runs[reference || "EEA/accept"];
+    const names = Object.keys(sessions), runs = Object.fromEntries(names.map(k => [k, simulate(container, sessions[k])])), ref = runs[reference || "EEA/accept"] || runs[names[0]];
     const found = audit(received(ref), plan).findings.concat(server ? capi(ref, server).findings : []), leaks = [], losses = [];
     let total = 0, counted = 0;
     names.forEach(k => {
@@ -427,7 +438,9 @@
   }
   function preview(current, draft, sessions, plan, server, policy, mix) {
     const before = outcome(current, sessions, plan, server, policy, mix), after = outcome(draft, sessions, plan, server, policy, mix);
-    return Object.assign({ before, after }, compare(before, after), { not_simulated: unsupported(draft) });
+    const r = compare(before, after), not_simulated = unsupported(draft), live = unsupported(current), unchecked = not_simulated.filter(x => !live.includes(x));
+    /* nothing is safe because it could not be replayed */
+    return Object.assign({ before, after }, r, { not_simulated, unchecked, safe: r.safe && !unchecked.length });
   }
 
   const api = { createPage, simulate, received, unsupported, apply, diff, judge, allowed, audit, capi, lint, health, countOf, preview, redact, isPii, typeOk, triggerEvent, param, table, defaults, needs, keyOf, BadEdit };

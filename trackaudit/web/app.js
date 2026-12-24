@@ -59,6 +59,8 @@
     if (view === "revenue") {
       if (["ga4", "meta"].includes(q.get("tool"))) S.tool = q.get("tool");
       if (q.has("cause")) { S.cause = own(LABEL[S.tool], q.get("cause")) ? q.get("cause") : null; S.shown = 50; }
+      if (q.has("days")) { const on = D.days.map((_, i) => q.get("days").split(".").includes(String(i))); if (on.some(Boolean)) S.days = on; }
+      if (q.has("order")) S.oq = q.get("order").slice(0, 80);
     }
     if (view === "container" && q.has("base")) {
       const base = Number(q.get("base")), from = q.get("from");
@@ -79,6 +81,8 @@
     } else if (view === "revenue") {
       if (S.tool !== "ga4") q.set("tool", S.tool);
       if (S.cause) q.set("cause", S.cause);
+      if (!S.days.every(Boolean)) q.set("days", S.days.map((on, i) => on ? i : "").filter(x => x !== "").join("."));
+      if (S.oq.trim()) q.set("order", S.oq.trim());
     } else if (view === "container") {
       q.set("base", base());
       if (S.file) q.set("from", "file"); else if (S.from) q.set("from", S.from);
@@ -93,10 +97,11 @@
   const night = () => D.nights[S.night];
   const session = () => run(night().shop, night().version, S.visitor);
   const lintOf = memo((shop, version) => T.lint(D.containers[version], run(shop, version, "EEA/accept"), D.plan));
+  const hide = v => T.redact(v, D.plan);
   const VENDOR = { ga4: "GA4", meta: "Meta", push: "Data layer" };
 
   function findingsOf(shop, version, visitor) {
-    const cap = run(shop, version, visitor), policy = S.policy[cap.region], j = T.judge(cap, policy), leaks = new Set(j.ga4.leaks.map(x => x.step + "|" + x.event));
+    const cap = run(shop, version, visitor), policy = S.policy[cap.region], j = T.judge(cap, policy), leaks = new Set(j.ga4.leaks.map(x => x.step + "|" + hide(x.event)));
     /* the plan rules know only granted and denied; the region decides whether denied matters */
     const out = T.audit(cap, D.plan).findings.filter(f => f.rule !== "consent_leak" || leaks.has(f.step + "|" + f.event));
     if (visitor.endsWith("/accept")) T.capi(cap, D.server).findings.forEach((f, i) => out.push(Object.assign({ id: "M-" + String(i + 1).padStart(2, "0") }, f)));
@@ -120,8 +125,8 @@
       rows.push({ id: "step:" + s.step, kind: "step", step: s.step, page: s.page, from: offset, to: offset + s.end });
       const at = t => offset + t, push = r => rows.push(Object.assign({ step: s.step, from: offset, to: offset + s.end, found: [] }, r));
       s.dataLayer.forEach((p, i) => {
-        if (p.event) push({ id: `${s.step}:p${i}`, kind: "push", name: p.event, at: at(s.times[i]), consent: s.consent[i], i, body: T.redact(p, D.plan) });
-        s.hits.forEach((h, n) => { if (h.push === i) push({ id: `${s.step}:g${n}`, kind: "ga4", vendor: "ga4", name: h.en, at: at(h.t), consent: h.consent, i, tag: h.tag, body: T.redact(Object.assign({ event: h.en }, h.params), D.plan) }); });
+        if (p.event) push({ id: `${s.step}:p${i}`, kind: "push", name: hide(p.event), at: at(s.times[i]), consent: s.consent[i], i, body: T.redact(p, D.plan) });
+        s.hits.forEach((h, n) => { if (h.push === i) push({ id: `${s.step}:g${n}`, kind: "ga4", vendor: "ga4", name: hide(h.en), at: at(h.t), consent: h.consent, i, tag: h.tag, body: T.redact(Object.assign({ event: h.en }, h.params), D.plan) }); });
         s.pixel.forEach((x, n) => { if (x.push === i) push({ id: `${s.step}:m${n}`, kind: "meta", vendor: "meta", name: x.event_name, at: at(x.t), consent: x.consent, i, eventId: x.event_id, body: Object.assign({ event_id: x.event_id }, x.params) }); });
         s.blocked.forEach((b, n) => { if (b.push === i) push({ id: `${s.step}:b${n}`, kind: "held", vendor: b.vendor, name: b.event, at: at(s.times[i]), i, tag: b.tag, lost: lost(b.vendor, s.step, b.event) }); });
       });
@@ -392,7 +397,8 @@
     const leakRows = [...p.new_leaks.reduce((m, x) => { const k = x.visitor + "|" + x.vendor; return m.set(k, (m.get(k) || []).concat(x.event)); }, new Map())];
     const before = p.before.hits.map(h => h.slice(0, 3).join("|")), after = p.after.hits.map(h => h.slice(0, 3).join("|")), minus = (a, b) => { const r = b.slice(); return a.filter(x => { const i = r.indexOf(x); if (i < 0) return true; r.splice(i, 1); return false; }); };
     const hitRow = x => { const [step, en, tag] = x.split("|"); return html`${en} <span class="muted small">${pageName(step)}, ${tag}</span>`; };
-    const verdict = !changes.length ? ["same", "No changes", "minus"] : p.safe ? ["yes", "Safe to publish", "shield-check"] : ["no", "Don't publish", "triangle-alert"];
+    const breaks = p.new_leaks.length || p.introduced.some(f => /critical|high/.test(f.severity));
+    const verdict = !changes.length ? ["same", "No changes", "minus"] : p.safe ? ["yes", "Safe to publish", "shield-check"] : !breaks ? ["ask", "Check by hand", "triangle-alert"] : ["no", "Don't publish", "triangle-alert"];
     const consentOf = t => { const st = (t.consentSettings || {}).consentStatus || "NOT_SET"; return t.type === "cvt_consent_default" ? "" : st === "NOT_NEEDED" ? badge("bad", STATUS[st]) : STATUS[st] ? badge("good", STATUS[st]) : ["gaawe", "googtag"].includes(t.type) ? badge("", "Built-in check") : badge("bad", "No check"); };
     return html`${head("Container", "Try a change on recorded visits before you publish it", html`<button type="button" class="btn primary" data-act="download">${icon("download")}Download for GTM</button>`)}
       <div class="toolbar"><label class="opt"><span>Live</span><select class="field" data-on="base" data-k="base">${versions.map(v => html`<option value="${v}" ${v === base() ? "selected" : ""}>GTM ${v}</option>`)}</select></label>
@@ -423,7 +429,7 @@
   const edit = es => { S.edits = S.edits.concat(es); S.redo = []; };
 
   /* ---------------------------------------------------------------- revenue */
-  /* order row: id, minute, cents, region, choice, refunded, ga4 count, ga4 causes, meta count, meta causes, duplicate IDs, client ID */
+  /* order row: id, minute, cents, region, choice, refunded, ga4 count, ga4 causes, meta count, meta causes, duplicates as [ID, cents], client ID */
   const LABEL = { ga4: { refund: "Refunds not sent to GA4", duplicate: "Purchase sent twice", value: "Discount missing in GA4", consent: "No analytics consent", held: "Held back, though allowed", missing: "Thank-you page never reached", leak: "Counted without consent" },
     meta: { refund: "Refunds not subtracted by Meta", duplicate: "Pixel and server IDs differ", value: "Discount missing in Meta", consent: "No ad consent", held: "Held back, though allowed", missing: "Never reached Meta", leak: "Counted without ad consent" } };
   const FIXLINK = { duplicate: ["GTM 42", "#container?base=41&from=42"], held: ["Regional defaults", ""], leak: ["Consent", "#consent"] };
@@ -541,7 +547,7 @@
     tool: v => { S.tool = v; S.cause = null; S.shown = 50; }, day: v => { const i = Number(v), only = S.days.filter(Boolean).length === 1 && S.days[i], all = S.days.every(Boolean); S.days = only ? S.days.map(() => true) : all ? S.days.map((_, j) => j === i) : S.days.map((d, j) => j === i ? !d : d); S.shown = 50; },
     cause: v => { S.cause = S.cause === v ? null : v; S.shown = 50; }, more: () => { S.shown += 200; },
     csv: () => { const c = col(); save("orders.csv", [["order", "time", "region", "consent", "value", "refunded", "counted", "difference", "causes"], ...filtered().map(o => [o[0], clock(o[1]), D.regions[Object.keys(D.regions)[o[3]]], D.choices[o[4]], (o[2] / 100).toFixed(2), o[5] ? "yes" : "no", o[c], (Object.values(o[c + 1]).reduce((a, x) => a + x, 0) / 100).toFixed(2), Object.keys(o[c + 1]).join(" + ")])].map(r => r.map(csvCell).join(",")).join("\n") + "\n", "text/csv"); return false; },
-    refunds: () => { save("refunds.ndjson", filtered().flatMap(o => o[10].map(tx => JSON.stringify({ client_id: o[11], events: [{ name: "refund", params: { transaction_id: tx, currency: D.plan.currency, value: o[2] / 100 } }] }) + "\n")).join(""), "application/x-ndjson"); return false; },
+    refunds: () => { save("refunds.ndjson", filtered().flatMap(o => (o[11] ? o[10] : []).map(([tx, cents]) => JSON.stringify({ client_id: o[11], events: [{ name: "refund", params: { transaction_id: tx, currency: D.plan.currency, value: cents / 100 } }] }) + "\n")).join(""), "application/x-ndjson"); return false; },
     ticket: v => { S.ticket = v; S.open = true; if (view === "monitor") return; S.status = "all"; goTo = true; location.hash = "#monitor"; return false; }, openNight: v => {
       S.night = Number(v); S.pick = S.cell = null; S.base = D.nights[v].version; S.from = S.file = null; S.edits = []; S.redo = [];
       if (view !== "session" && view !== "consent") { location.hash = "#session?night=" + v; return false; }
@@ -601,7 +607,8 @@
   const paint = () => { document.documentElement.dataset.theme = store.get() || "light"; };
   document.getElementById("theme").addEventListener("click", () => { store.set(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); paint(); });
   let goTo = false;
-  addEventListener("hashchange", () => { S.open = goTo; goTo = false; read(); render(); if (location.hash !== "#app") scrollTo(0, 0); reveal(); });
+  addEventListener("hashchange", () => { S.open = goTo; goTo = false; read(); render(); scrollTo(0, 0); reveal(); });
+  document.querySelector("a[href='#app']").addEventListener("click", ev => { ev.preventDefault(); app.focus(); });
   /* a linked issue starts in view */
   function reveal() { const row = S.open && app.querySelector("tr.on"); if (row) row.scrollIntoView({ block: "center" }); }
   paint(); read(); render(); reveal();

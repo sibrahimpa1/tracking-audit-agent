@@ -17,7 +17,7 @@ def key(f: dict) -> str:
 def outcome(container: dict, sessions: dict, plan: dict, server=None, policy=None, reference="EEA/accept") -> dict:
     policy = policy or POLICY
     runs = {k: simulate(container, s) for k, s in sessions.items()}
-    ref = runs[reference]
+    ref = runs.get(reference) or next(iter(runs.values()))
     rep = audit(received(ref), plan)
     found = rep["findings"] + (capi.check(ref, server)["findings"] if server is not None else [])
     leaks, losses = [], []
@@ -46,4 +46,6 @@ def compare(before: dict, after: dict) -> dict:
 
 def preview(current: dict, draft: dict, sessions: dict, plan: dict, server=None, policy=None) -> dict:
     before, after = (outcome(c, sessions, plan, server, policy) for c in (current, draft))
-    return {"before": before, "after": after, **compare(before, after), "not_simulated": unsupported(draft)}
+    left, live = unsupported(draft), unsupported(current)
+    out = {"before": before, "after": after, **compare(before, after), "not_simulated": left, "unchecked": [x for x in left if x not in live]}
+    return {**out, "safe": out["safe"] and not out["unchecked"]}  # nothing is safe because it could not be replayed

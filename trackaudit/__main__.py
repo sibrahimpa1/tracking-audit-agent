@@ -61,7 +61,8 @@ def preview_file(args, ap) -> int:
         print(f"  {'leak':<10} {x['visitor']:<18} {x['vendor']} {x['event']} on {x['step']}")
     for x in r["not_simulated"]:
         print(f"  not simulated: {x}")
-    print("ok to publish" if r["safe"] else "do not publish")
+    new = [f for f in r["introduced"] if f["severity"] in ("critical", "high")] + r["new_leaks"]
+    print("ok to publish" if r["safe"] else "do not publish" if new else "check by hand: the replay does not cover " + ", ".join(r["unchecked"]))
     return 0 if r["safe"] else 1
 
 
