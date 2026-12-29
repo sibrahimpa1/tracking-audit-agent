@@ -13,31 +13,45 @@ import signal
 import sys
 import threading
 import time
-import urllib.request
 
-from .platform.adapters import Adapter, Mock, Off
+from . import clients, watch
+from .clients import Client
+from .platform.adapters import Off
+from .platform.jobs import Permanent
 from .platform.store import Store
 from .service import ENV, Service
+from .sitewalk import as_traffic, check_config, walk
 
 log = logging.getLogger("trackaudit.worker")
 
 
-class SlackWebhook(Adapter):
-    name = "Slack"
+class Browser(Client):
+    """Records the shop: with the funnel in TALLY_FUNNEL on any site, or the demo shop's own pages at SHOP_BASE."""
+    name = "Browser"
 
-    def __init__(self, url: str):
-        if not url.startswith("https://"):
-            raise RuntimeError("SLACK_WEBHOOK_URL must be an https address")
-        self.url, self.count = url, 0
+    def __init__(self, bases, funnel=None):
+        super().__init__()
+        self.bases, self.funnel = bases, funnel
+        if funnel:
+            check_config(funnel)
 
-    def call(self, op, **kw):
-        req = urllib.request.Request(self.url, json.dumps({"text": kw["text"]}).encode(), {"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=10):  # noqa: S310 - https only, set by the operator
-            self.count += 1
-        return {"ok": True}
+    def do_capture(self, base=None, night=None):
+        if self.funnel and not base:
+            return as_traffic(walk(self.funnel))
+        if not (base or self.bases):
+            raise ValueError("Set TALLY_FUNNEL or SHOP_BASE to the shop to audit.")
+        from .walker import capture
+        return capture(base or self.bases[0])
 
-    def status(self):
-        return {"name": self.name, "mode": "live", "configured": True, "calls": self.count}
+    def do_visitors(self, base=None, night=None):
+        if self.funnel and not base:
+            return {"EEA/reject": as_traffic(walk(self.funnel, choice="reject"), "reject")} if self.funnel.get("consent", {}).get("reject") else None
+        from .consent import scenarios
+        from .walker import capture
+        return {f"{r}/{c}": capture(base or self.bases[0], region=r, choice=c) for r, c in scenarios() if (r, c) != ("EEA", "accept")}
+
+
+GTM_EVERY = 300  # seconds between two looks at the live version
 
 
 def allowed_bases() -> list:
@@ -46,23 +60,27 @@ def allowed_bases() -> list:
 
 
 def build_service() -> Service:
-    """The live service. The browser and Slack are connected here; the other integrations report
-    themselves as off until a client is plugged in, and the features that need them say so."""
-    from .walker import capture
+    """The live service. An integration is connected when its settings are there; the others report
+    themselves as off, and the features that need them say so."""
+    env, have = os.environ.get, lambda *names: all(os.environ.get(n) for n in names)
     bases = allowed_bases()
-
-    def run(base=None, night=None):
-        if not (base or bases):
-            raise ValueError("Set SHOP_BASE to the shop to audit.")
-        return capture(base or bases[0])
-
     adapters = {k: Off(k) for k in ENV}
-    adapters["Browser"] = Mock("Browser", {"capture": run}, mode="live")
-    if os.environ.get("SLACK_WEBHOOK_URL"):
-        adapters["Slack"] = SlackWebhook(os.environ["SLACK_WEBHOOK_URL"])
-    log_path = os.environ.get("CAPI_LOG")
-    return Service(json.loads(open(log_path).read())["events"] if log_path else None,
-                   Store(os.environ.get("TRACKAUDIT_DB", "var/service.db")), adapters, allowed_bases=bases)
+    adapters["Browser"] = Browser(bases, json.loads(open(env("TALLY_FUNNEL"), encoding="utf-8").read()) if env("TALLY_FUNNEL") else None)
+    if have(*ENV["GTM API"]):
+        adapters["GTM API"] = clients.Gtm(env("GTM_ACCOUNT_ID"), env("GTM_CONTAINER_ID"), clients.google_token(clients.Gtm.SCOPE))
+    if have(*ENV["GA4 Data API"]):
+        adapters["GA4 Data API"] = clients.Ga4(env("GA4_PROPERTY_ID"), clients.google_token(clients.Ga4.SCOPE))
+    if have(*ENV["Shop orders"]):
+        adapters["Shop orders"] = clients.Shop(env("SHOP_API_URL"), env("SHOP_API_TOKEN"))
+    if have(*ENV["Jira"]):
+        adapters["Jira"] = clients.Jira(env("JIRA_URL"), env("JIRA_EMAIL"), env("JIRA_TOKEN"), env("JIRA_PROJECT"))
+    if have(*ENV["Slack"]):
+        adapters["Slack"] = clients.Slack(env("SLACK_WEBHOOK_URL"))
+    if have(*ENV["Webhook"]):
+        adapters["Webhook"] = clients.Webhook(env("TALLY_WEBHOOK_URL"), env("TALLY_WEBHOOK_SECRET"))
+    log_path = env("CAPI_LOG")
+    return Service(json.loads(open(log_path, encoding="utf-8").read())["events"] if log_path else None,
+                   Store(env("TRACKAUDIT_DB", "var/service.db")), adapters, allowed_bases=bases)
 
 
 def tick(svc: Service) -> list:
@@ -74,6 +92,14 @@ def tick(svc: Service) -> list:
         svc.run_audit(None, day(now))
     if hour >= svc.s.setting("recon_hour") and svc.can_reconcile():
         svc.run_recon(None, day(now - 86400))
+    if svc.can_watch():  # the half hour that just ended
+        svc.run_watch((now // watch.SLOT - 1) * watch.SLOT)
+    try:
+        if now - getattr(svc, "gtm_seen", 0) >= GTM_EVERY:
+            svc.gtm_seen = now
+            svc.changes.poll()
+    except (OSError, ValueError, KeyError, RuntimeError, Permanent) as e:  # GTM is down or refuses: the audit still runs
+        log.warning("GTM could not be read", extra={"ctx": {"error": str(e)[:200]}})
     return svc.jobs.run_due(limit=20)
 
 

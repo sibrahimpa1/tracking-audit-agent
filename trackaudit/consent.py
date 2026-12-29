@@ -52,3 +52,15 @@ def judge(session: dict, policy: str) -> dict:
                 if loss not in out[b["vendor"]]["losses"]:
                     out[b["vendor"]]["losses"].append(loss)
     return out
+
+
+def judge_traffic(capture: dict) -> dict:
+    """A visit recorded on a real site, where only what left the browser is known. After a refusal
+    nothing may go to Meta, and GA4 may only get pings that say analytics is denied."""
+    out = {v: {"sent": 0, "leaks": [], "losses": []} for v in NEEDS}
+    for s in capture["steps"]:
+        for vendor, name, state in [("ga4", h["en"], h["consent"]) for h in s["hits"]] + [("meta", x["event_name"], "granted") for x in s["pixel"]]:
+            out[vendor]["sent"] += 1
+            if capture.get("choice") == "reject" and state != "denied":
+                out[vendor]["leaks"].append({"step": s["step"], "event": name})
+    return out

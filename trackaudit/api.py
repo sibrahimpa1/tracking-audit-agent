@@ -10,12 +10,16 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 import os
+import threading
+import time
 from typing import Optional
 
 try:
-    from fastapi import Depends, FastAPI, Header, HTTPException, Path, Request
+    from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request
+    from fastapi.concurrency import run_in_threadpool
     from fastapi.responses import JSONResponse, Response
     from pydantic import BaseModel, Field
 except ImportError:  # pragma: no cover
@@ -25,7 +29,9 @@ except ImportError:  # pragma: no cover
         return None
 
 from . import ledger
+from .clients import signed_by
 from .platform.auth import Forbidden
+from .platform.jobs import Permanent
 from .platform.store import Conflict
 from .service import Service
 
@@ -55,6 +61,41 @@ class DayIn(BaseModel):
 
 class SettingIn(BaseModel):
     value: object = None
+
+
+class ChangeIn(BaseModel):
+    title: str = Field(max_length=120)
+    edits: Optional[list] = None
+    container: Optional[dict] = None
+    note: str = Field(default="", max_length=500)
+
+
+class NoteIn(BaseModel):
+    note: str = Field(default="", max_length=500)
+
+
+class PlanIn(BaseModel):
+    plan: dict
+    version: int = 0
+    note: str = Field(default="", max_length=500)
+
+
+class Limiter:
+    """So many requests a minute per caller, refilled evenly. Kept in this process."""
+
+    def __init__(self, per_minute, clock=time.monotonic):
+        self.rate, self.clock, self.left, self.lock = per_minute, clock, {}, threading.Lock()
+
+    def take(self, who):
+        """0 when the request may go on, otherwise the seconds to wait."""
+        now = self.clock()
+        with self.lock:
+            left, at = self.left.get(who, (self.rate, now))
+            left = min(self.rate, left + (now - at) * self.rate / 60)
+            if len(self.left) > 10_000:  # forget those who are full again
+                self.left = {k: v for k, v in self.left.items() if now - v[1] < 60}
+            self.left[who] = (left - 1 if left >= 1 else left, now)
+            return 0 if left >= 1 else max(1, round((1 - left) * 60 / self.rate))
 
 
 class BodyLimit:
@@ -98,12 +139,12 @@ def parse_tokens(raw: str) -> dict:
     return out
 
 
-def make_app(svc, tokens=None, dev_auth=False):
+def make_app(svc, tokens=None, dev_auth=False, hook_secret="", per_minute=240):
     from .platform.logs import RECENT
 
-    tokens = tokens or {}
-    app = FastAPI(title="Tally", version="3.0")
-    app.add_middleware(BodyLimit, larger={"/api/preview": 5 * 1024 * 1024, "/api/har": 25 * 1024 * 1024})
+    tokens, busy, wrong = tokens or {}, Limiter(per_minute), Limiter(20)
+    app = FastAPI(title="Tally", version="4.0")
+    app.add_middleware(BodyLimit, larger={"/api/preview": 5 * 1024 * 1024, "/api/changes": 5 * 1024 * 1024, "/api/plan": 1024 * 1024, "/api/plan/check": 1024 * 1024, "/api/har": 25 * 1024 * 1024, "/api/plan/learn": 25 * 1024 * 1024})
 
     @app.middleware("http")
     async def headers(request: Request, call_next):
@@ -118,7 +159,11 @@ def make_app(svc, tokens=None, dev_auth=False):
         log.error("request failed", exc_info=e, extra={"ctx": {"path": request.url.path}})
         return JSONResponse({"detail": "Something went wrong."}, 500)
 
-    def who(authorization: str = Header(default=""), x_user: str = Header(default="")) -> str:
+    def wait(seconds):
+        if seconds:
+            raise HTTPException(429, "Too many requests.", headers={"Retry-After": str(seconds)})
+
+    def who(request: Request, authorization: str = Header(default=""), x_user: str = Header(default="")) -> str:
         scheme, _, token = authorization.partition(" ")
         if scheme.lower() == "bearer" and token:
             digest, user = hashlib.sha256(token.strip().encode()).hexdigest(), None
@@ -126,9 +171,12 @@ def make_app(svc, tokens=None, dev_auth=False):
                 if hmac.compare_digest(known, digest):
                     user = name
             if user:
+                wait(busy.take(user))
                 return user
         elif dev_auth and x_user:
+            wait(busy.take(x_user))
             return x_user
+        wait(wrong.take(request.client.host if request.client else ""))
         raise HTTPException(401, "Sign in.", headers={"WWW-Authenticate": "Bearer"})
 
     def guard(fn, *a):
@@ -142,6 +190,9 @@ def make_app(svc, tokens=None, dev_auth=False):
             raise HTTPException(409, "Someone changed this first. Load it again.")
         except ValueError as e:
             raise HTTPException(409, str(e))
+        except (ConnectionError, Permanent) as e:
+            log.warning("a connected service failed", extra={"ctx": {"error": str(e)[:200]}})
+            raise HTTPException(502, "A connected service did not answer.")
 
     def reader(user: str = Depends(who)) -> str:
         guard(svc.roles.require, user, "read")
@@ -151,13 +202,29 @@ def make_app(svc, tokens=None, dev_auth=False):
     def run(body: AuditIn, user: str = Depends(who)):
         return guard(svc.run_audit, user, body.night, body.base)
 
+    def listed(collection, response, status, q, limit, offset):
+        """One page as a list; the total is in X-Total-Count."""
+        page = svc.s.page(collection, status, q, limit, offset)
+        response.headers["X-Total-Count"] = str(page["total"])
+        return page["items"]
+
+    Status, Q = Query(default=None, max_length=30), Query(default="", max_length=80)
+    Limit, Offset = Query(default=50, ge=1, le=200), Query(default=0, ge=0, le=10**9)
+
     @app.get("/api/runs")
-    def runs(user: str = Depends(reader)):
-        return svc.s.list("run")
+    def runs(response: Response, status: Optional[str] = Status, q: str = Q, limit: int = Limit, offset: int = Offset, user: str = Depends(reader)):
+        return listed("run", response, status, q, limit, offset)
 
     @app.get("/api/tickets")
-    def tickets(user: str = Depends(reader)):
-        return svc.s.list("ticket")
+    def tickets(response: Response, status: Optional[str] = Status, q: str = Q, limit: int = Limit, offset: int = Offset, user: str = Depends(reader)):
+        return listed("ticket", response, status, q, limit, offset)
+
+    @app.get("/api/tickets.csv")
+    def tickets_csv(status: Optional[str] = Status, q: str = Q, user: str = Depends(reader)):
+        rows = svc.s.page("ticket", status, q, limit=10_000)["items"]
+        cells = [[t["key"], t["_status"], t["severity"], t["fp"], t["title"], t["fix"]] for t in rows]
+        return Response(ledger.to_csv([["ticket", "status", "severity", "issue", "title", "fix"], *cells]), media_type="text/csv",
+                        headers={"Content-Disposition": 'attachment; filename="tickets.csv"'})
 
     @app.post("/api/tickets/{fprint:path}/accept")
     def accept(fprint: str, body: AcceptIn, user: str = Depends(who)):
@@ -169,8 +236,88 @@ def make_app(svc, tokens=None, dev_auth=False):
         return guard(svc.run_recon, user, body.day)
 
     @app.get("/api/recon")
-    def recon(user: str = Depends(reader)):
-        return svc.s.list("recon")
+    def recon(response: Response, status: Optional[str] = Status, limit: int = Limit, offset: int = Offset, user: str = Depends(reader)):
+        return listed("recon", response, status, "", limit, offset)
+
+    @app.get("/api/consent")
+    def consent(response: Response, status: Optional[str] = Status, limit: int = Limit, offset: int = Offset, user: str = Depends(reader)):
+        return listed("consent", response, status, "", limit, offset)
+
+    @app.get("/api/watch")
+    def watching(limit: int = Limit, user: str = Depends(reader)):
+        slots = svc.s.page("slot", limit=limit)["items"]
+        return {"on": svc.can_watch(), "slots": sorted(({k: x[k] for k in ("at", "expected", "counted")} for x in slots), key=lambda x: x["at"]), "incidents": svc.s.page("incident", limit=50)["items"]}
+
+    # ---------------------------------------------------------------- container changes
+    brief = lambda c: {k: v for k, v in c.items() if k != "container"}  # noqa: E731
+
+    @app.get("/api/changes")
+    def changes(response: Response, status: Optional[str] = Status, limit: int = Limit, offset: int = Offset, user: str = Depends(reader)):
+        return [brief(c) for c in listed("change", response, status, "", limit, offset)]
+
+    @app.post("/api/changes", status_code=201)
+    def propose(body: ChangeIn, user: str = Depends(who)):
+        return guard(svc.changes.propose, user, body.title, body.edits, body.container, body.note)
+
+    @app.get("/api/changes/{cid}")
+    def change(cid: str, user: str = Depends(reader)):
+        return guard(svc.changes.get, cid)
+
+    @app.post("/api/changes/{cid}/approve")
+    def approve(cid: str, body: NoteIn, user: str = Depends(who)):
+        return guard(svc.changes.approve, user, cid, body.note)
+
+    @app.post("/api/changes/{cid}/close")
+    def close(cid: str, body: NoteIn, user: str = Depends(who)):
+        return guard(svc.changes.close, user, cid, body.note)
+
+    @app.post("/api/changes/{cid}/replay")
+    def refresh(cid: str, user: str = Depends(who)):
+        return guard(svc.changes.refresh, user, cid)
+
+    @app.get("/api/changes/{cid}/container.json")
+    def exported(cid: str, user: str = Depends(who)):
+        return guard(svc.changes.export, user, cid)
+
+    @app.get("/api/releases")
+    def releases(response: Response, status: Optional[str] = Status, limit: int = Limit, offset: int = Offset, user: str = Depends(reader)):
+        return listed("release", response, status, "", limit, offset)
+
+    # ---------------------------------------------------------------- the tracking plan
+    @app.get("/api/plan")
+    def plan(user: str = Depends(reader)):
+        return {"version": svc.plan_version(), "plan": svc.plan()}
+
+    @app.get("/api/plan/versions")
+    def plan_versions(response: Response, limit: int = Limit, offset: int = Offset, user: str = Depends(reader)):
+        return [{k: v for k, v in x.items() if k != "plan"} for x in listed("plan", response, None, "", limit, offset)]
+
+    @app.post("/api/plan/check")
+    def plan_check(body: PlanIn, user: str = Depends(who)):
+        return guard(svc.check_plan, user, body.plan)
+
+    @app.put("/api/plan")
+    def plan_save(body: PlanIn, user: str = Depends(who)):
+        return guard(svc.save_plan, user, body.plan, body.version, body.note)
+
+    @app.post("/api/plan/learn")
+    def plan_learn(body: dict, user: str = Depends(who)):
+        return guard(svc.learn_plan, user, body)
+
+    # ---------------------------------------------------------------- webhooks from the site or its pipeline
+    @app.post("/api/hooks/release", status_code=202)
+    async def released(request: Request, tally_signature: str = Header(default="")):
+        body = await request.body()
+        if not hook_secret or not signed_by(hook_secret, tally_signature, body, svc.s.clock()):
+            wait(wrong.take(request.client.host if request.client else ""))
+            raise HTTPException(401, "The signature is missing, old or wrong.")
+        try:
+            event = json.loads(body)
+        except ValueError:
+            event = None
+        if not isinstance(event, dict):
+            raise HTTPException(422, "Send a JSON object.")
+        return await run_in_threadpool(guard, svc.hook, event)
 
     def book(day: str) -> dict:
         b = svc.s.get("ledger", day)
@@ -262,7 +409,10 @@ def _app():
     tokens, dev = parse_tokens(os.environ.get("TALLY_TOKENS", "")), os.environ.get("TALLY_DEV_AUTH") == "1"
     if not tokens and not dev:
         raise RuntimeError("Set TALLY_TOKENS (python -m trackaudit token <user>), or TALLY_DEV_AUTH=1 on your own machine.")
-    return make_app(build_service(), tokens, dev)
+    secret = os.environ.get("TALLY_HOOK_SECRET", "")
+    if secret and len(secret) < 16:
+        raise RuntimeError("TALLY_HOOK_SECRET needs at least 16 characters.")
+    return make_app(build_service(), tokens, dev, secret, int(os.environ.get("TALLY_REQUESTS_PER_MINUTE", "240")))
 
 
 app = _app() if FastAPI and os.environ.get("TRACKAUDIT_SERVICE") == "1" else None

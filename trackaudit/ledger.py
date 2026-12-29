@@ -144,6 +144,12 @@ def orders_csv(orders: list, ga4: dict, meta: dict | None = None) -> str:
     return buf.getvalue()
 
 
+def to_csv(rows: list) -> str:
+    buf = io.StringIO()
+    csv.writer(buf, lineterminator="\n").writerows([csv_safe(c) for c in row] for row in rows)
+    return buf.getvalue()
+
+
 def read_orders(text: str) -> list:
     """CSV with id, value and, when you have them, region, analytics, ads (granted/denied/empty), gpc, refunded, client_id."""
     out = []

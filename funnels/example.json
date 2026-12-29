@@ -1,7 +1,8 @@
 {
  "name": "Your shop",
  "consent": {
-  "click": "#accept-cookies"
+  "accept": "#accept-cookies",
+  "reject": "#reject-cookies"
  },
  "steps": [
   {

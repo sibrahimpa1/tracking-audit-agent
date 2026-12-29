@@ -87,7 +87,7 @@ def test_settings_are_checked(key, value):
 
 def test_errors_do_not_leak_and_headers_are_set():
     svc, _ = fresh({})
-    svc.s.list = lambda *a, **k: 1 / 0
+    svc.s.page = lambda *a, **k: 1 / 0
     r = client(svc).get("/api/runs", headers=auth("ines"))
     assert r.status_code == 500 and r.json() == {"detail": "Something went wrong."}
     ok = client(fresh({})[0]).get("/healthz")
@@ -261,7 +261,7 @@ def test_a_retry_after_jira_answered_reuses_the_ticket_number():
     svc.run_audit(None, "a")
     jira, seen = svc.adapters["Jira"], []
 
-    def create(key, summary):
+    def create(key, **kw):
         seen.append(key)
         if len(seen) == 1:
             raise TimeoutError("read timed out")                             # Jira did create it

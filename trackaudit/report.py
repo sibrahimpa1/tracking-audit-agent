@@ -6,9 +6,10 @@ from pathlib import Path
 
 from . import capi as capi_mod
 from . import gtm as gtm_mod
-from .audit import ROOT, SEVERITY, audit, health, load_plan, redact
+from .audit import ROOT, SEVERITY, audit, health, load_plan, on_step, redact
 from .compare import compare
 from .explain import explain_all
+from .har import check
 
 AREA = {"capi_dedup": "Meta pixel / CAPI", "gtm_duplicate_tag": "Tags", "gtm_pii_param": "Data protection",
         "gtm_dead_trigger": "Triggers", "gtm_missing_tag": "Tags", "gtm_consent_setting": "Consent", "gtm_unused": "Housekeeping",
@@ -23,7 +24,7 @@ def funnel(capture: dict, plan: dict, findings: list) -> list:
     rows = []
     for step in capture["steps"]:
         fired = [p["event"] for p in step["dataLayer"] if p.get("event") and not str(p["event"]).startswith(("consent_", "gtm."))]
-        expected = [e for e, spec in plan["events"].items() if step["step"] in spec["steps"]]
+        expected = [e for e, spec in plan["events"].items() if on_step(step["step"], spec["steps"])]
         rows.append({"step": step["step"], "page": step["page"], "expected": expected, "fired": fired,
                      "hits": [{"en": h["en"], "consent": h["consent"]} for h in step["hits"]],
                      "problems": [f["id"] for f in findings if f["step"] == step["step"]]})
@@ -47,11 +48,11 @@ def checklist(findings: list) -> list:
 
 
 def build(capture: dict, explainer=None, fixed: dict | None = None, container: dict | None = None,
-          server_events: list | None = None) -> dict:
+          server_events: list | None = None, plan: dict | None = None) -> dict:
     """Browser audit + explanations, plus (when given) the GTM container check, the Meta
     pixel/CAPI dedup check and a before/after comparison against a second capture."""
-    plan = load_plan()
-    rep = audit(capture, plan)
+    plan = plan or load_plan()
+    rep = check(capture, plan) if capture.get("traffic") else audit(capture, plan)  # real requests carry their own consent state
     explain_all(rep, capture, plan, explainer)
     if server_events is not None:
         meta = capi_mod.check(capture, server_events)

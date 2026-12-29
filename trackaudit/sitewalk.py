@@ -4,7 +4,7 @@ dataLayer pushes, real GA4 hits (/g/collect) and Meta pixel requests (facebook.c
 Config (see funnels/example.json):
 {
   "name": "My shop",
-  "consent": {"click": "#accept-cookies"},          optional: accept the banner on the first step
+  "consent": {"accept": "#accept-cookies", "reject": "#reject-cookies"},   optional: the banner's buttons
   "steps": [
     {"step": "home", "url": "https://shop.example/"},
     {"step": "product", "url": "https://shop.example/p/1", "actions": [{"click": "button.add-to-cart"}, {"wait": 800}]},
@@ -16,6 +16,7 @@ Needs `pip install playwright` and a Chromium (`playwright install chromium`, or
 """
 from __future__ import annotations
 
+import datetime
 import json
 import math
 import re
@@ -130,7 +131,30 @@ def parse_meta(url: str, body: str = "") -> dict | None:
             "consent": "unknown"}
 
 
-def walk(config: dict, chrome: str | None = None, headless: bool = True) -> dict:
+def as_traffic(cap: dict, choice: str = "accept", region: str = "EEA") -> dict:
+    """The walk as a recording of real requests, under the plan's step names. Shops that only note
+    their hits in the page, like the demo shop, stay as they are."""
+    from .har import NotHar, read
+    if not any(s.get("requests") for s in cap["steps"]):
+        return {**cap, "region": region, "choice": choice, "gpc": False, "steps": [{k: v for k, v in s.items() if k != "requests"} for s in cap["steps"]]}
+    out, clock = [], 0
+    for s in cap["steps"]:
+        step = {"step": s["step"], "page": s["page"], "title": s.get("title", ""), "dataLayer": s["dataLayer"], "hits": [], "pixel": [], "blocked": [], "query": {}, "start": clock, "end": 0}
+        try:
+            parts = read({"log": {"entries": s.get("requests", [])}})["steps"]
+        except NotHar:
+            parts = []
+        for p in parts:  # a step can pass through more than one address
+            for k in ("hits", "pixel", "blocked"):
+                step[k] += [{**r, "t": r["t"] + p["start"]} for r in p[k]]
+            step["query"].update(p["query"])
+            step["end"] = max(step["end"], p["start"] + p["end"])
+        clock += step["end"] + 1
+        out.append(step)
+    return {"site": cap["site"], "traffic": True, "region": region, "choice": choice, "gpc": False, "steps": out}
+
+
+def walk(config: dict, chrome: str | None = None, headless: bool = True, choice: str = "accept") -> dict:
     from playwright.sync_api import sync_playwright
 
     from .walker import find_chrome
@@ -140,10 +164,12 @@ def walk(config: dict, chrome: str | None = None, headless: bool = True) -> dict
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=headless, executable_path=chrome or find_chrome())
         page = browser.new_page()
-        hits, pixel = [], []
+        hits, pixel, requests = [], [], []
 
         def on_request(req):
             body = (req.post_data_buffer or b"").decode("utf-8", "replace")
+            if GA4_PATH.search(urlsplit(req.url).path) or _is_meta(req.url):
+                requests.append({"startedDateTime": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "request": {"url": req.url, "postData": {"text": body}}})
             if GA4_PATH.search(urlsplit(req.url).path):
                 hits.extend(parse_ga4(req.url, body))
             elif _is_meta(req.url):
@@ -155,9 +181,11 @@ def walk(config: dict, chrome: str | None = None, headless: bool = True) -> dict
         for i, step in enumerate(config["steps"]):
             hits.clear()
             pixel.clear()
+            requests.clear()
             page.goto(step["url"], wait_until="networkidle")
-            if i == 0 and config.get("consent", {}).get("click"):
-                page.click(config["consent"]["click"])
+            button = config.get("consent", {}).get(choice) or (config.get("consent", {}).get("click") if choice == "accept" else None)
+            if i == 0 and button:
+                page.click(button)
             for act in step.get("actions", []):
                 if "click" in act:
                     page.click(act["click"])
@@ -169,7 +197,7 @@ def walk(config: dict, chrome: str | None = None, headless: bool = True) -> dict
             data_layer = page.evaluate("JSON.parse(JSON.stringify(window.dataLayer || []))")
             mimic_hits = page.evaluate("window.__hits ? JSON.parse(JSON.stringify(window.__hits)) : []")
             mimic_pixel = page.evaluate("window.__pixel ? JSON.parse(JSON.stringify(window.__pixel)) : []")
-            steps.append({"step": step["step"], "page": step["url"], "dataLayer": normalise(data_layer),
+            steps.append({"step": step["step"], "page": step["url"], "title": page.title(), "requests": list(requests), "dataLayer": normalise(data_layer),
                           "hits": list(hits) + mimic_hits, "pixel": list(pixel) + mimic_pixel})
         browser.close()
     return {"site": config.get("name", "site"), "steps": steps}
