@@ -9,6 +9,7 @@ dependencies = []
 [project.optional-dependencies]
 dev = ["pytest>=7", "httpx<0.29"]
 service = ["fastapi<0.130", "uvicorn<0.40"]
+google = ["google-auth[requests]>=2,<3"]
 live = ["anthropic>=1,<2"]
 
 [tool.setuptools]
