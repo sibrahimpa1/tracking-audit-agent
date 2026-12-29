@@ -89,3 +89,19 @@ def test_the_audit_uses_the_plan_it_is_given():
     p = changed(lambda p: p["events"].pop("begin_checkout"))
     a, b = ({f["event"] for f in audit(captures()["fixed"], x)["findings"]} for x in (PLAN, p))
     assert "begin_checkout" in a and "begin_checkout" not in b
+
+
+def test_the_page_drafts_and_compares_plans_the_same_way():
+    from test_engine import node
+    from trackaudit.har import read
+    har = json.loads((ROOT / "samples" / "fernhill.har").read_text(encoding="utf-8"))
+    odd = [{"step": "/p/a1b2c3/x", "events": [{"event": "view_item", "value": 1, "currency": "EUR", "phone": "+387 61 123 456", "items": [{"item_id": "a", "price": 2}, {"item_id": "b"}, 7]},
+                                              {"event": "view_item", "value": "x", "currency": "USD", "Zed": 1, "a b": 2, "none": None, "flag": True}, {"event": "scroll"}, {"event": 5}, {}]},
+           {"step": "/", "events": [{"event": "purchase", "transaction_id": "FH-1", "items": [], "currency": "USD"}]}]
+    visits = [[{"step": s["step"], "events": [{"event": h["en"], **h["params"]} for h in s["hits"]]} for s in read(har, PLAN)["steps"]], odd, []]
+    drafts = [plans.learn(v, PLAN) for v in visits]
+    other = changed(lambda p: (p["events"]["purchase"].pop("once_per"), p["events"]["purchase"]["params"].update(value="string", coupon="string"), p["events"]["view_cart"].update(steps=["home"]),
+                               p["events"].pop("add_to_cart"), p.update(currency="USD", pii_param_names=["iban"]), p["items_required"].update(brand="string")))
+    pairs = [(PLAN, other), (other, PLAN), (PLAN, drafts[0]["plan"]), (PLAN, PLAN)]
+    got = node([{"kind": "learn", "steps": v} for v in visits] + [{"kind": "planDiff", "from": a, "to": b} for a, b in pairs])
+    assert got[:3] == drafts and got[3:] == [plans.diff(a, b) for a, b in pairs]

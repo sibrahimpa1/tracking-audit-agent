@@ -9,6 +9,8 @@ const run = c => {
   if (c.kind === "har") {
     try { const cap = H.read(c.har, plan); return { cap, rep: H.check(cap, c.plan || plan) }; } catch (e) { if (e instanceof H.NotHar) return { bad: e.message }; throw e; }
   }
+  if (c.kind === "learn") return H.learn(c.steps, c.plan || plan);
+  if (c.kind === "planDiff") return H.planDiff(c.from, c.to);
   if (c.kind === "open") return { draft: T.apply(c.container, c.edits), lint: T.lint(c.container, sessions[c.shop]["EEA/accept"], plan) };
   if (c.kind === "simulate") return T.simulate(base[c.version], sessions[c.shop][c.visitor]).steps.map(s => ({ hits: s.hits, pixel: s.pixel, blocked: s.blocked, consent: s.consent }));
   if (c.kind === "lint") return T.lint(base[c.version], sessions[c.shop]["EEA/accept"], plan);

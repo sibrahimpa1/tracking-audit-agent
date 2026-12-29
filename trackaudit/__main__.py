@@ -2,6 +2,7 @@
 python -m trackaudit live [--base URL] capture the demo shop with headless Chrome first, then audit
 python -m trackaudit preview FILE      check a GTM container export before publishing it
 python -m trackaudit har FILE          audit a recording of any site, exported from the browser's DevTools
+python -m trackaudit plan FILE         draft a tracking plan from such a recording
 python -m trackaudit reconcile --orders a.csv --ga4 b.csv
 python -m trackaudit token USER        make an API token"""
 from __future__ import annotations
@@ -86,6 +87,25 @@ def har_file(args, ap) -> int:
     return 1 if rep["counts"]["critical"] else 0
 
 
+def plan_file(args, ap) -> int:
+    """Prints the draft, or writes it to --plan. It says what the site sends, not what it should send."""
+    from .audit import load_plan
+    from .plans import from_recording
+    if not args.target:
+        ap.error("plan needs a recording")
+    try:
+        out = from_recording(json.loads(Path(args.target).read_text(encoding="utf-8-sig")), load_plan())
+    except (OSError, ValueError) as e:
+        ap.error(f"{args.target}: " + ("that is not a HAR file" if isinstance(e, (json.JSONDecodeError, UnicodeDecodeError)) else str(e)))
+    text = json.dumps(out["plan"], indent=1, ensure_ascii=False) + "\n"
+    if args.plan:
+        Path(args.plan).write_text(text, encoding="utf-8")
+        print(f"{args.plan}: {len(out['plan']['events'])} events from {out['site']}" + (f"; left out as personal data: {', '.join(out['left_out'])}" if out["left_out"] else ""))
+    else:
+        print(text, end="")
+    return 0
+
+
 def reconcile_files(args, ap) -> int:
     from . import ledger
     if not args.orders or not (args.ga4 or args.meta):
@@ -112,9 +132,9 @@ def reconcile_files(args, ap) -> int:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="trackaudit")
-    ap.add_argument("cmd", choices=["demo", "live", "token", "preview", "har", "reconcile"])
+    ap.add_argument("cmd", choices=["demo", "live", "token", "preview", "har", "plan", "reconcile"])
     ap.add_argument("target", nargs="?", help="token: who it is for. preview: the container export to check. har: the recording")
-    ap.add_argument("--plan", help="har: your own tracking plan, with page addresses as steps")
+    ap.add_argument("--plan", help="har: your own tracking plan, with page addresses as steps. plan: where to write the draft")
     ap.add_argument("--current", help="preview: the export that is live now")
     ap.add_argument("--sessions", help="preview: a capture to replay instead of the demo shop")
     ap.add_argument("--orders", help="reconcile: CSV with id, value[, region, analytics, ads, gpc, refunded, client_id]")
@@ -131,6 +151,8 @@ def main(argv=None) -> int:
         return preview_file(args, ap)
     if args.cmd == "har":
         return har_file(args, ap)
+    if args.cmd == "plan":
+        return plan_file(args, ap)
     if args.cmd == "reconcile":
         return reconcile_files(args, ap)
     explainer = None

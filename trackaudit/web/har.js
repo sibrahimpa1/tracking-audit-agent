@@ -161,6 +161,62 @@
     const findings = [...out.values()].sort((a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity) || order.indexOf(a.step) - order.indexOf(b.step) || (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0)).map((f, i) => Object.assign({ id: "F-" + String(i + 1).padStart(2, "0") }, f));
     return { findings, counts: T.countOf(findings), health: T.health(T.countOf(findings)) };
   }
-  const api = { read, check, NotHar };
+  /* a first tracking plan from what a visit sent, the same way plans.py drafts one */
+  const NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/, EVENT = /^[a-z][a-z0-9_]{0,39}$/, AUTOMATIC = ["scroll", "user_engagement", "session_start", "first_visit", "click", "file_download", "form_start", "form_submit", "video_start", "video_progress", "video_complete", "view_search_results"];
+  const pagePattern = s => s.split("/").map(p => (p.match(/[0-9]/g) || []).length >= 3 ? "*" : p).join("/");
+  const kindOf = vs => vs.every(v => Array.isArray(v) && v.length) ? "items" : vs.every(v => typeof v === "number") ? "number" : vs.every(v => typeof v === "string" && v) ? vs.every(v => /^[A-Z]{3}$/.test(v)) ? "currency" : "string" : null;
+  function learn(steps, base) {
+    const seen = new Map(), events = {}, extra = new Set(), personal = new Set(), itemRows = [], keysOf = rows => [...new Set(rows.flatMap(r => Object.keys(r)))];
+    steps.forEach(s => s.events.forEach(e => {
+      if (typeof e.event !== "string" || !EVENT.test(e.event) || AUTOMATIC.includes(e.event)) return;
+      if (!seen.has(e.event)) seen.set(e.event, { steps: [], rows: [] });
+      const x = seen.get(e.event), page = pagePattern(s.step), { event, ...row } = e;
+      if (!x.steps.includes(page)) x.steps.push(page);
+      x.rows.push(row);
+    }));
+    [...seen].slice(0, 200).forEach(([name, x]) => {
+      const params = {};
+      keysOf(x.rows).forEach(p => {
+        const vs = x.rows.filter(r => own(r, p)).map(r => r[p]);
+        if (vs.some(v => T.isPii(p, v, base))) return personal.add(p);
+        if (!NAME.test(p) || p === "consent" || p === "user_properties") return;
+        const kind = kindOf(vs);
+        if (kind && vs.length === x.rows.length && Object.keys(params).length < 50) params[p] = kind; else extra.add(p);
+        if (kind === "items") vs.forEach(v => itemRows.push(...v.filter(isObj)));
+      });
+      events[name] = Object.assign({ steps: x.steps.slice(0, 100), params }, own(params, "transaction_id") ? { once_per: "transaction_id" } : {});
+    });
+    const items = {};
+    keysOf(itemRows).forEach(p => { const vs = itemRows.filter(r => own(r, p)).map(r => r[p]), kind = kindOf(vs); if (NAME.test(p) && kind && kind !== "items" && vs.length === itemRows.length) items[p] = kind; });
+    const money = [...seen.values()].flatMap(x => x.rows).map(r => r.currency).filter(c => typeof c === "string" && /^[A-Z]{3}$/.test(c)), often = c => money.filter(m => m === c).length;
+    return { plan: { currency: [...new Set(money)].sort().reduce((a, c) => a === null || often(c) > often(a) ? c : a, null) || base.currency, items_required: items, events, allowed_extra_params: [...extra].sort(), pii_param_names: base.pii_param_names.slice(), pii_patterns: base.pii_patterns },
+      left_out: [...personal].sort(), hits: [...seen.values()].reduce((a, x) => a + x.rows.length, 0) };
+  }
+  function draft(cap, base) {
+    const out = learn(cap.steps.map(s => ({ step: s.step, events: s.hits.map(h => Object.assign({ event: h.en }, h.params)) })), base);
+    if (!Object.keys(out.plan.events).length) throw new NotHar("There are no GA4 events in that recording.");
+    return Object.assign({ site: cap.site }, out);
+  }
+  /* what changed between two plans, one line each, as plans.py says it */
+  const KIND = { string: "text", number: "a number", currency: "a three-letter currency code", items: "a list with at least one item" };
+  function planDiff(a, b) {
+    const A = a.events, B = b.events, out = [];
+    Object.keys(B).forEach(n => {
+      if (!own(A, n)) return out.push(`${n} added`);
+      const o = A[n], w = B[n], P = Object.keys(w.params);
+      P.filter(p => !own(o.params, p)).forEach(p => out.push(`${n}: ${p} added`));
+      P.filter(p => own(o.params, p) && o.params[p] !== w.params[p]).forEach(p => out.push(`${n}: ${p} is now ${KIND[w.params[p]]}`));
+      Object.keys(o.params).filter(p => !own(w.params, p)).forEach(p => out.push(`${n}: ${p} removed`));
+      w.steps.filter(s => !o.steps.includes(s)).forEach(s => out.push(`${n}: expected on ${s}`));
+      o.steps.filter(s => !w.steps.includes(s)).forEach(s => out.push(`${n}: no longer expected on ${s}`));
+      if ((o.once_per || null) !== (w.once_per || null)) out.push(w.once_per ? `${n}: once per ${w.once_per}` : `${n}: may repeat`);
+    });
+    Object.keys(A).filter(n => !own(B, n)).forEach(n => out.push(`${n} removed`));
+    const has = (o, p) => Array.isArray(o) ? o.includes(p) : own(o, p), keys = o => Array.isArray(o) ? o : Object.keys(o);
+    [["items_required", "items"], ["allowed_extra_params", "allowed extras"], ["pii_param_names", "personal data"]].forEach(([k, l]) => { keys(b[k]).filter(p => !has(a[k], p)).forEach(p => out.push(`${l}: ${p} added`)); keys(a[k]).filter(p => !has(b[k], p)).forEach(p => out.push(`${l}: ${p} removed`)); });
+    if (a.currency !== b.currency) out.push(`currency: ${b.currency}`);
+    return out;
+  }
+  const api = { read, check, learn, draft, planDiff, NotHar };
   if (typeof module === "object" && module.exports) module.exports = api; else root.TallyHar = api;
 })(typeof globalThis === "object" ? globalThis : this, typeof module === "object" && module.exports ? require("./engine.js") : globalThis.Tally);

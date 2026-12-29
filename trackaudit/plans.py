@@ -105,7 +105,7 @@ def _kind(values: list):
 
 def page_pattern(step: str) -> str:
     """'/orders/FH-10482/thanks' -> '/orders/*/thanks': an address with a number in it is one of many."""
-    return "/".join("*" if sum(c.isdigit() for c in part) >= 3 else part for part in step.split("/"))
+    return "/".join("*" if sum(c in "0123456789" for c in part) >= 3 else part for part in step.split("/"))
 
 
 def learn(steps: list, base: dict) -> dict:
