@@ -13,6 +13,7 @@ from . import capi, consent, containers, gtm
 from .audit import ROOT, load_plan
 from .explain import explain_all
 from .report import AREA, build as build_report
+from .watch import SLOT, headline
 
 WEB = Path(__file__).resolve().parent / "web"
 
@@ -54,6 +55,9 @@ def payload() -> dict:
     hours = lambda ts: round((ts - DAY0) / 3600, 2)  # noqa: E731
     jobs = sorted(svc.jobs.list(limit=1000), key=lambda j: j["id"])
     failed = {entry["job"]: entry.get("error") for entry in reversed(logs.RECENT) if entry.get("msg") == "job failed"}
+    guard = {r["version"]: r for r in svc.s.list("release")}
+    # the watch runs every half hour; its jobs would bury the others
+    jobs = [j for j in jobs if j["kind"] != "watch.purchases"]
     clean = lambda d: {k: v for k, v in d.items() if not k.startswith("_")}  # noqa: E731
     return {
         "site": "Fernhill Goods", "plan": plan, "server": capi.load_server(), "areas": AREA,
@@ -63,7 +67,13 @@ def payload() -> dict:
         "nights": [{"night": r["night"], "at": hours(r["at"]), "shop": "shop" if NIGHTS[r["night"]] == "buggy" else "shop-fixed", "version": live_version(r["at"]),
                     "health": r["health"], "counts": r["counts"], "new": r["new"], "gone": r["gone"], "cause": r["cause"] and r["cause"]["version"], "previous": r["previous"]}
                    for r in svc.s.list("run")],
-        "releases": [{"version": v["id"], "name": v["name"], "by": v["by"], "at": hours(v["published_at"]), "when": fmt(v["published_at"])} for v in GTM_VERSIONS],
+        "releases": [{"version": v["id"], "name": v["name"], "by": v["by"], "at": hours(v["published_at"]), "when": fmt(v["published_at"]),
+                      "status": guard[str(v["id"])]["_status"], "change": guard[str(v["id"])]["change"], "took": round((guard[str(v["id"])]["seen"] - v["published_at"]) / 60)} for v in GTM_VERSIONS],
+        "changes": [dict({k: v for k, v in clean(c).items() if k not in ("container", "hash", "base_hash", "at")}, status=c["_status"], when=fmt(c["at"]), base=int(c["base"]),
+                         history=[{"when": fmt(h["at"]), "what": h["what"]} for h in c["history"]]) for c in svc.s.list("change")],
+        "watch": {"slots": [[x["expected"], x["counted"]] for x in sorted(svc.s.list("slot"), key=lambda x: x["at"])][:len(DAYS) * 48], "size": SLOT / 3600,
+                  "incidents": [dict(clean(i), says=headline(i), **{k: i[k] and hours(i[k]) for k in ("from", "to", "seen")}, since=fmt(i["from"]), until=i["to"] and fmt(i["to"])) for i in svc.s.list("incident")]},
+        "planVersion": svc.plan_version(), "today": fmt(svc.s.clock()),
         "tickets": [dict(clean(t), status=t["_status"], history=[{"at": hours(h["at"]), "when": fmt(h["at"]), "what": h["what"]} for h in t["history"]])
                     for t in sorted(svc.s.list("ticket"), key=lambda t: t["key"])],
         "recon": [dict(clean(r), status=r["_status"]) for r in svc.s.list("recon")], "days": DAYS, "orders": _orders(svc),

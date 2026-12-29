@@ -12,7 +12,7 @@
   const euro = (c, digits) => (c < 0 ? "−" : "") + "€" + (Math.abs(c) / 100).toLocaleString("en-GB", { minimumFractionDigits: digits || 0, maximumFractionDigits: digits || 0 });
   const signed = c => (c > 0 ? "+" : "") + euro(c);
   const many = (n, one, more) => `${n.toLocaleString("en-GB")} ${n === 1 ? one : more || one + "s"}`;
-  const memo = f => { const m = new Map(); return (...a) => { const k = a.join("|"); if (!m.has(k)) m.set(k, f(...a)); return m.get(k); }; };
+  const caches = [], memo = f => { const m = new Map(); caches.push(m); return (...a) => { const k = a.join("|"); if (!m.has(k)) m.set(k, f(...a)); return m.get(k); }; };
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const say = t => { const el = document.getElementById("say"); el.textContent = t; clearTimeout(say.t); say.t = setTimeout(() => { el.textContent = ""; }, 2600); };
   const SEV = ["critical", "high", "medium", "low"], sevWord = { critical: "Critical", high: "High", medium: "Medium", low: "Low" };
@@ -28,7 +28,8 @@
   /* ---------------------------------------------------------------- state and address */
   const VISITORS = Object.keys(D.mix).flatMap(r => Object.keys(D.mix[r]).map(c => `${r}/${c}`));
   const S = { night: D.nights.length - 1, visitor: "EEA/accept", list: "events", channel: "all", issues: false, q: "", pick: null, policy: Object.assign({}, D.policy), cell: null,
-    base: null, from: null, edits: [], redo: [], file: null, tool: "ga4", days: D.days.map(() => true), cause: null, oq: "", shown: 50, ticket: null, status: "all", metric: "health", open: false, har: null, lost: false, dialog: false, harError: "" };
+    base: null, from: null, edits: [], redo: [], file: null, tool: "ga4", days: D.days.map(() => true), cause: null, oq: "", shown: 50, ticket: null, status: "all", metric: "health", open: false, har: null, lost: false, dialog: false, harError: "",
+    user: "ines", mode: "edit", change: null, title: "", note: "", plan: null, event: null, visit: null, planVersion: D.planVersion, planLog: [], accept: false };
   const VIEWS = ["overview", "session", "consent", "container", "revenue", "monitor", "settings"];
   const NAMES = { overview: "Overview", session: "Event flow", consent: "Consent", container: "Container", revenue: "Revenue", monitor: "Tickets", settings: "Settings" };
   const NAV = [["overview", "layout-dashboard"], ["session", "workflow"], ["consent", "cookie"], ["container", "boxes"], ["revenue", "wallet"], ["monitor", "list-checks"]];
@@ -67,6 +68,10 @@
       if (q.has("days")) { const on = D.days.map((_, i) => q.get("days").split(".").includes(String(i))); if (on.some(Boolean)) S.days = on; }
       if (q.has("order")) S.oq = q.get("order").slice(0, 80);
     }
+    if (view === "container") {
+      S.mode = q.get("view") === "changes" || q.has("change") ? "changes" : "edit";
+      if (D.changes.some(c => c.id === q.get("change"))) { S.change = q.get("change"); if (S.mode === "changes") S.open = true; }
+    }
     if (view === "container" && q.has("base")) {
       const base = Number(q.get("base")), from = q.get("from");
       if (versions.includes(base)) { S.base = base; S.from = versions.includes(Number(from)) ? Number(from) : null; S.redo = []; if (S.file && from !== "file") S.file = null; }
@@ -88,6 +93,9 @@
       if (S.cause) q.set("cause", S.cause);
       if (!S.days.every(Boolean)) q.set("days", S.days.map((on, i) => on ? i : "").filter(x => x !== "").join("."));
       if (S.oq.trim()) q.set("order", S.oq.trim());
+    } else if (view === "container" && S.mode === "changes") {
+      q.set("view", "changes");
+      if (S.change) q.set("change", S.change);
     } else if (view === "container") {
       q.set("base", base());
       if (S.file) q.set("from", "file"); else if (S.from) q.set("from", S.from);
@@ -217,7 +225,7 @@
     const [label, vals, fmt, [lo, hi]] = METRICS[S.metric], n = vals.length, end = D.nights[n - 1], X = i => 50 + i * 100, Y = v => 200 - 190 * (v - lo) / (hi - lo), pts = vals.map((v, i) => [X(i), Y(v)]), line = curve(pts);
     const ticks = [0, 1, 2, 3, 4].map(i => lo + (hi - lo) * i / 4), at = r => (100 * (X((r.at - FIRST) / 24)) / 700).toFixed(2) + "%";
     const tile = k => { const [l, v, f, , good] = METRICS[k], d = v[n - 1] - v[0], up = good(v[n - 1]) - good(v[0]); return html`<button type="button" class="tile" data-act="metric" data-v="${k}" data-k="metric-${k}" aria-pressed="${String(k === S.metric)}"><span class="label">${l}</span><span class="row"><b class="value">${f(v[n - 1])}</b>${d ? badge(up > 0 ? "good" : up < 0 ? "bad" : "", plus(d, k === "gap" ? " pts" : k === "seen" ? " pts" : ""), d > 0 ? "arrow-up-right" : "arrow-down-right") : ""}</span></button>`; };
-    const edits = recover(end.version), p = T.preview(D.containers[end.version], T.apply(D.containers[end.version], edits), D.sessions[end.shop], D.plan, D.server, S.policy, D.mix), more = Math.round(p.after.purchases_per_100 - p.before.purchases_per_100);
+    const open = D.changes.filter(c => c.status === "review").pop(), edits = open ? open.edits || [] : recover(end.version), p = T.preview(D.containers[end.version], T.apply(D.containers[end.version], edits), D.sessions[end.shop], D.plan, D.server, S.policy, D.mix), more = Math.round(p.after.purchases_per_100 - p.before.purchases_per_100);
     const found = findingsOf(end.shop, end.version, "EEA/accept"), names = Object.keys(D.plan.events), dup = D.orders.filter(o => o[10].length), lint = lintOf(end.shop, end.version);
     const todo = [
       ...D.tickets.filter(t => t.status === "open").map(t => ["triangle-alert", TONE[t.severity], cap1(t.title), `${t.key}, ${pageName(t.step || t.fp.split(":")[1]).toLowerCase()} page`, html`<button type="button" class="btn sm" data-act="ticket" data-v="${t.fp}">Open ticket</button>`]),
@@ -234,7 +242,7 @@
           <div class="days">${D.nights.map(x => html`<span>${shortNight(x.night)}</span>`)}</div></div></div>
         <div class="tiles">${Object.keys(METRICS).map(tile)}</div></section>
       <div class="grid g-side"><section class="card flush"><div class="card-head">${chip("list-checks", "Needs you", todo.length)}</div><div class="list">${todo.length ? todo.map(([i, tone, a, b, btn]) => html`<div><span class="disc ${tone}">${icon(i)}</span><div class="grow"><b>${a}</b><div class="small muted">${b}</div></div>${btn}</div>`) : html`<p class="empty">All quiet.</p>`}</div></section>
-      <section class="card hero"><span class="badge">${p.safe ? "Safe to publish" : "Needs a look"}</span><h2>Regional consent defaults</h2><p class="huge num">${plus(more)}</p><p>orders GA4 would see in every 100</p><a class="btn" href="#container?base=${end.version}&edits=${encodeURIComponent(JSON.stringify(edits))}">Preview the change${icon("arrow-right")}</a></section></div>
+      <section class="card hero"><span class="badge">${open ? "Waits for approval" : p.safe ? "Safe to publish" : "Needs a look"}</span><h2>${open ? open.title : "Regional consent defaults"}</h2><p class="huge num">${plus(more)}</p><p>orders GA4 would see in every 100</p><a class="btn" href="${open ? `#container?change=${open.id}` : `#container?base=${end.version}&edits=${encodeURIComponent(JSON.stringify(edits))}`}">${open ? "Review the change" : "Preview the change"}${icon("arrow-right")}</a></section></div>
       <section class="card flush"><div class="card-head">${chip("route", "Planned events", names.length)}<span class="small muted">${end.night}</span></div><div class="funnel">${run(end.shop, end.version, "EEA/accept").steps.map(s => { const mine = names.filter(e => D.plan.events[e].steps.includes(s.step)); return html`<div><div class="page"><span class="disc">${icon(pageIcon(s.step))}</span><b>${pageName(s.step)}</b></div>${mine.map(e => { const f = found.find(x => x.step === s.step && x.event === e); return html`<a class="evt ${f ? TONE[f.severity] : "ok"}" href="#session?night=${n - 1}&${f ? "issue=" + encodeURIComponent(f.key) : "q=" + e}">${icon(f ? "x" : "check")}<span>${e}${f ? html`<small>${short(f)}</small>` : ""}</span></a>`; })}</div>`; })}</div></section>`;
   }
 
@@ -430,7 +438,46 @@
   }
   const STATUS = { NEEDED: "Waits for consent", NOT_NEEDED: "Ignores consent", NOT_SET: "" };
   const BUILTIN = { "2147479553": "All pages", "2147479572": "Consent start", "2147479573": "Initialization" };
+  const live = () => D.nights[D.nights.length - 1].version;
+  const who = k => (A.users[k] || { name: cap1(k) }).name, can = (what, k) => { const u = A.users[k || S.user]; return !!u && A.roles.actions[what][A.roles.roles.indexOf(u.role)]; };
+  const actAs = () => html`<label class="opt"><span>Signed in as</span><select class="field" data-on="user" data-k="user" aria-label="Signed in as">${Object.keys(A.users).map(k => html`<option value="${k}" ${k === S.user ? "selected" : ""}>${A.users[k].name}, ${A.users[k].role}</option>`)}</select></label>`;
+  const verdictOf = (p, n) => !n ? ["same", "No changes", "minus"] : p.safe ? ["yes", "Safe to publish", "shield-check"] : p.new_leaks.length || p.introduced.some(f => /critical|high/.test(f.severity)) ? ["no", "Don't publish", "triangle-alert"] : ["ask", "Check by hand", "triangle-alert"];
+  const modes = () => seg("mode", S.mode, [["edit", "Editor"], ["changes", `Changes ${D.changes.length}`]], "Container");
+  const lineOf = c => c.change === "changed" ? c.field === "paused" ? `${c.name}: ${c.to === "yes" ? "paused" : "resumed"}` : c.field === "consent" ? `${c.name}: ${(STATUS[c.to] || "built-in check").toLowerCase()}` : `${c.name}, ${c.field}: ${c.from || "nothing"} → ${c.to || "nothing"}` : `${c.name}: ${c.kind} ${c.change}`;
+
+  /* ---------------------------------------------------------------- changes under review */
+  const CHANGE = { review: ["warn", "Waits for approval"], approved: ["good", "Approved"], live: ["good", "Live"], rejected: ["bad", "Sent back"], withdrawn: ["", "Withdrawn"] }, VERDICT = { safe: ["good", "Safe", "check"], check: ["warn", "Check by hand", "triangle-alert"], breaks: ["bad", "Breaks", "x"] };
+  const RELEASE = { approved: ["good", "Reviewed"], unapproved: ["bad", "Not reviewed"], return: ["", "Returned"], first: ["", "First seen"] };
+  function changesView() {
+    if (!D.changes.some(c => c.id === S.change)) S.change = (D.changes.find(c => c.status === "review") || D.changes[D.changes.length - 1]).id;
+    const c = D.changes.find(x => x.id === S.change), list = D.changes.slice().reverse();
+    return html`${head("Container", `GTM ${live()} is live`, modes())}
+      <div class="toolbar">${actAs()}</div>
+      <div class="split ${S.open ? "open" : ""}"><div class="pane"><section class="card flush"><div class="card-head">${chip("wrench", "Changes", list.length)}</div><table class="rowed"><thead><tr><th>Change</th><th class="hide-s">Replay</th><th class="r">State</th></tr></thead><tbody>
+      ${list.map(x => html`<tr class="ev ${x.id === c.id ? "on" : ""}" data-act="change" data-v="${x.id}"><td><button type="button" class="link" data-act="change" data-v="${x.id}" data-k="c-${x.id}"><b>${x.title}</b></button><span class="sub">${x.id}, ${who(x.by)}, ${x.when}</span></td><td class="hide-s">${badge(...VERDICT[x.effect.verdict])}</td><td class="r">${badge(...CHANGE[x.status])}</td></tr>`)}</tbody></table></section>
+      <section class="card flush"><div class="card-head">${chip("rocket", "Published in GTM", D.releases.length)}</div><table class="rowed"><thead><tr><th>Version</th><th class="hide-s">Noticed</th><th class="r">Review</th></tr></thead><tbody>
+      ${D.releases.slice().reverse().map(x => html`<tr><td><button type="button" class="link" data-act="ticket" data-v="gtm:${x.version}"><b>GTM ${x.version}, ${x.name}</b></button><span class="sub">${x.by}, ${x.when}</span></td><td class="hide-s">${x.took < 5 ? "Within 5 minutes" : `After ${x.took} minutes`}</td><td class="r">${x.change ? html`<button type="button" class="badge good clear" data-act="change" data-v="${x.change}" aria-label="Open ${x.change}">${x.change}</button>` : badge(...RELEASE[x.status])}</td></tr>`)}</tbody></table></section></div>
+      ${panel(changeSide(c))}</div>`;
+  }
+  function changeSide(c) {
+    const e = c.effect, mine = c.by === S.user, opened = c.status === "review" || c.status === "approved", row = (l, a, b) => html`<tr><th scope="row">${l}</th><td class="r muted">${a}</td><td class="r"><b>${b}</b></td></tr>`;
+    const li = (t, tone, i, xs) => xs.length ? html`<section><h3>${t} <span class="muted">${xs.length}</span></h3><ul class="trace">${xs.map(x => html`<li><span class="state ${tone}">${icon(i)}</span><span>${x}</span></li>`)}</ul></section>` : "";
+    const approve = c.status === "review" && !mine && can("change.approve") && e.verdict !== "breaks", back = opened && !mine && can("change.approve");
+    const why = c.status !== "review" ? "" : e.verdict === "breaks" ? "The replay shows that this breaks something." : mine ? "Someone else has to approve this." : !can("change.approve") ? `${Object.keys(A.users).filter(k => k !== c.by && can("change.approve", k)).map(who).join(" or ")} can approve this.` : "";
+    return html`<header><span class="disc">${icon("wrench")}</span><div class="grow"><h2>${c.title}</h2><div class="small muted">${c.id}, ${who(c.by)}</div></div>${closer}</header><div class="sevs">${badge(...CHANGE[c.status])}${badge(...VERDICT[e.verdict])}</div>${c.note ? html`<p>${c.note}</p>` : ""}
+      <table class="ba"><thead><tr><th></th><th class="r">GTM ${c.base}</th><th class="r">With it</th></tr></thead><tbody>${row("Health of received data", ...e.health)}${row("Purchases per 100 orders", ...e.purchases)}</tbody></table>
+      ${approve || back ? html`<label class="stack"><span class="small muted">${e.verdict === "check" && approve ? "How it was checked" : "Note"}</span><input class="field" maxlength="300" data-type="note" data-k="note" value="${S.note}"></label><div class="acts">${approve ? html`<button type="button" class="btn primary" data-act="approve" data-k="approve">${icon("check")}Approve</button>` : ""}<button type="button" class="btn" data-act="sendback" data-k="sendback">Send back</button></div>` : ""}
+      ${why ? html`<div class="well">${why}</div>` : ""}
+      ${c.status === "approved" ? html`<button type="button" class="btn primary wide" data-act="exportChange" data-k="export">${icon("download")}Download for GTM</button>` : ""}
+      ${c.edits && opened ? html`<a class="btn wide" href="#container?base=${c.base}&edits=${encodeURIComponent(JSON.stringify(c.edits))}">${icon("boxes")}Open in the editor</a>` : ""}${opened && mine ? html`<button type="button" class="btn wide" data-act="withdraw" data-k="withdraw">Withdraw</button>` : ""}
+      ${li("Breaks", "bad", "x", [...e.introduced.map(f => cap1(f.title)), ...e.leaks.map(x => { const [r, k] = x.visitor.split("/"); return `${VENDOR[x.vendor]} gets ${many(x.events.length, "event")} without permission: ${D.regions[r]}, ${D.choices[k].toLowerCase()}`; })])}${li("Fixes", "ok", "check", e.fixed.map(f => cap1(f.title)))}${li("Changes", "off", "wrench", c.lines)}
+      <section><h3>History</h3>${timeline(c.history.map(h => [h.when, cap1(h.what)]))}</section>`;
+  }
+  /* the same rules as changes.py */
+  const moveChange = (status, what, more) => { const c = D.changes.find(x => x.id === S.change); Object.assign(c, { status }, more); c.history = c.history.concat({ when: D.today, what }); S.note = ""; };
+
   function containerView() {
+    if (S.mode === "changes") return changesView();
     const from = D.containers[base()], draft = T.apply(start(), S.edits), sessions = D.sessions[shopOf(base())];
     const p = T.preview(from, draft, sessions, D.plan, D.server, S.policy, D.mix), changes = T.diff(from, draft), lint = T.lint(draft, sessions["EEA/accept"], D.plan), cv = draft.containerVersion;
     const trig = Object.fromEntries(cv.trigger.map(t => [t.triggerId, t])), changed = new Set(changes.map(c => c.kind + c.name)), avg = D.orders.reduce((a, o) => a + o[2], 0) / D.orders.length, weekly = x => euro(x / 100 * avg * D.orders.length);
@@ -442,10 +489,9 @@
     const leakRows = [...p.new_leaks.reduce((m, x) => { const k = x.visitor + "|" + x.vendor; return m.set(k, (m.get(k) || []).concat(x.event)); }, new Map())];
     const before = p.before.hits.map(h => h.slice(0, 3).join("|")), after = p.after.hits.map(h => h.slice(0, 3).join("|")), minus = (a, b) => { const r = b.slice(); return a.filter(x => { const i = r.indexOf(x); if (i < 0) return true; r.splice(i, 1); return false; }); };
     const hitRow = x => { const [step, en, tag] = x.split("|"); return html`${en} <span class="muted small">${pageName(step)}, ${tag}</span>`; };
-    const breaks = p.new_leaks.length || p.introduced.some(f => /critical|high/.test(f.severity));
-    const verdict = !changes.length ? ["same", "No changes", "minus"] : p.safe ? ["yes", "Safe to publish", "shield-check"] : !breaks ? ["ask", "Check by hand", "triangle-alert"] : ["no", "Don't publish", "triangle-alert"];
+    const verdict = verdictOf(p, changes.length), propose = changes.length > 0 && base() === live();
     const consentOf = t => { const st = (t.consentSettings || {}).consentStatus || "NOT_SET"; return t.type === "cvt_consent_default" ? "" : st === "NOT_NEEDED" ? badge("bad", STATUS[st]) : STATUS[st] ? badge("good", STATUS[st]) : ["gaawe", "googtag"].includes(t.type) ? badge("", "Built-in check") : badge("bad", "No check"); };
-    return html`${head("Container", "Try a change on recorded visits before you publish it", html`<button type="button" class="btn primary" data-act="download">${icon("download")}Download for GTM</button>`)}
+    return html`${head("Container", "Try a change on recorded visits before you publish it", html`${modes()}<button type="button" class="btn" data-act="download">${icon("download")}Download for GTM</button>`)}
       <div class="toolbar"><label class="opt"><span>Live</span><select class="field" data-on="base" data-k="base">${versions.map(v => html`<option value="${v}" ${v === base() ? "selected" : ""}>GTM ${v}</option>`)}</select></label>
       <label class="opt"><span>Proposed</span><select class="field" data-on="from" data-k="from"><option value="" ${src === "" ? "selected" : ""}>Edit the live version</option>${versions.filter(v => v !== base()).map(v => html`<option value="${v}" ${src === String(v) ? "selected" : ""}>GTM ${v}${(D.releases.find(r => r.version === v) || {}).name ? ", " + D.releases.find(r => r.version === v).name : ""}</option>`)}${S.file ? html`<option value="file" selected>${S.file.name}</option>` : ""}</select></label>
       <label class="btn" tabindex="0" role="button" data-act="open" data-k="open">${icon("file-up")}Open export<input type="file" accept="application/json,.json" data-on="file" hidden></label>
@@ -462,13 +508,14 @@
       <tr><td colspan="3"><label class="check"><input type="checkbox" data-on="gpc" data-k="gpc" ${gpc ? "checked" : ""}>Honour Global Privacy Control</label></td></tr></tbody></table></section></div>
       <button type="button" class="mini ${verdict[0]}" data-act="effect">${icon(verdict[2])}${verdict[1]}<span>Health ${p.before.health} → ${p.after.health}</span></button>
       <aside class="card side" id="effect" data-scroll="side" aria-label="Effect of the change"><div class="verdict-box ${verdict[0]}"><span class="disc">${icon(verdict[2])}</span><div><div class="verdict ${verdict[0]}" role="status">${verdict[1]}</div><small>${changes.length ? many(changes.length, "change") : `GTM ${base()} as it is`}</small></div></div>
+      ${propose ? html`<div class="stack"><input class="field" maxlength="120" data-type="title" data-k="title" value="${S.title}" placeholder="Name this change" aria-label="Name of the change"><button type="button" class="btn primary wide" data-act="propose" data-k="propose">${icon("send")}Send for review</button></div>` : ""}
       ${p.not_simulated.length ? html`<div class="well crit">Not replayed: ${p.not_simulated.join("; ")}</div>` : ""}
       <table class="ba"><thead><tr><th></th><th class="r">Live</th><th class="r">Proposed</th></tr></thead><tbody>${delta("Health of received data", p.before.health, p.after.health, "up")}
       ${delta("Purchases per 100 orders", p.before.purchases_per_100, p.after.purchases_per_100)}${delta("GA4 revenue per week", p.before.purchases_per_100, p.after.purchases_per_100, "", weekly)}${delta("Events leaked", p.before.leaks.length, p.after.leaks.length, "down")}${delta("Events lost", p.before.losses.length, p.after.losses.length, "down")}</tbody></table>
       ${li("Breaks", "bad", "x", [...p.introduced.map(f => cap1(f.title)), ...leakRows.map(([k, e]) => { const [v, w] = k.split("|"), [r, c] = v.split("/"); return `${VENDOR[w]} gets ${many(e.length, "event")} without permission: ${D.regions[r]}, ${D.choices[c].toLowerCase()}`; })])}
       ${li("Fixes", "ok", "check", p.fixed.map(f => cap1(f.title)))}
       ${li("Hits gone", "off", "minus", minus(before, after).map(hitRow))}${li("Hits added", "ok", "plus", minus(after, before).map(hitRow))}
-      ${li("Changes", "off", "wrench", changes.map(c => c.change === "changed" ? c.field === "paused" ? `${c.name}: ${c.to === "yes" ? "paused" : "resumed"}` : c.field === "consent" ? `${c.name}: ${(STATUS[c.to] || "built-in check").toLowerCase()}` : `${c.name}, ${c.field}: ${c.from || "nothing"} → ${c.to || "nothing"}` : `${c.name}: ${c.kind} ${c.change}`))}
+      ${li("Changes", "off", "wrench", changes.map(lineOf))}
       ${li("Still open", "warn", "clock", p.open.map(f => cap1(f.title)))}</aside></div>`;
   }
   const edit = es => { S.edits = S.edits.concat(es); S.redo = []; };
@@ -499,6 +546,7 @@
         <div class="bars" role="group" aria-label="Days">${D.days.map((d, i) => { const x = per[i], g = x.net ? Math.round(100 * (x.reported / x.net - 1)) : 0; return html`<button type="button" class="day" data-act="day" data-v="${i}" data-k="day-${i}" aria-pressed="${String(S.days[i])}" aria-label="${d}, shop ${euro(x.net)}, ${name} ${euro(x.reported)}"><span class="tip">${euro(x.net)}<br>${euro(x.reported)}</span><span class="cols"><i class="shop" style="height:${(100 * x.net / top).toFixed(1)}%"></i><i style="height:${(100 * x.reported / top).toFixed(1)}%"></i></span><span class="lbl">${shortNight(d)}</span>${badge(g > 15 ? "bad" : g < -15 ? "warn" : "", plus(g, "%"))}</button>`; })}</div></section>
       <section class="card hero"><span class="badge">${all ? "Whole week" : many(S.days.filter(Boolean).length, "day")}</span><h2>${name} reports</h2><p class="huge num">${euro(b.reported)}</p><p>${gap ? `${Math.abs(gap)}% ${gap > 0 ? "above" : "below"} the shop's ${euro(b.net)}` : `Same as the shop's ${euro(b.net)}`}</p>
         ${S.tool === "ga4" ? html`<button type="button" class="btn" data-act="refunds" data-k="refunds" ${dups ? "" : "disabled"} title="GA4 Measurement Protocol events that take the duplicates out">Refund duplicates (${dups})</button>` : html`<a class="btn" href="#session?night=0&issue=M-02">Open the issue${icon("arrow-right")}</a>`}</section></div>
+      ${S.tool === "ga4" ? watchCard() : ""}
       <section class="card flush"><div class="card-head">${chip("scale", "Why they differ")}</div><table class="bridge"><thead><tr><th>Cause</th><th class="r">Orders</th><th class="r">Amount</th><th class="b"></th><th class="hide-s">Fix</th></tr></thead><tbody>
       <tr class="total"><td>Shop, after refunds</td><td class="r">${picked().filter(o => !o[5]).length.toLocaleString("en-GB")}</td><td class="r">${euro(b.net)}</td><td class="b">${bar(0, b.net, "shop")}</td><td class="hide-s"></td></tr>
       ${steps.map(x => html`<tr class="pick ${S.cause === x.k ? "on" : ""}" data-act="cause" data-v="${x.k}"><td><button type="button" class="link" data-act="cause" data-v="${x.k}" data-k="cause-${x.k}" aria-pressed="${String(S.cause === x.k)}">${LABEL[S.tool][x.k]}</button></td><td class="r">${x.orders}</td><td class="r">${signed(x.cents)}</td><td class="b">${bar(x.a, x.b, x.cents > 0 ? "over" : "under")}</td><td class="hide-s">${link(x.k)}</td></tr>`)}
@@ -507,6 +555,15 @@
       ${list.length ? html`<div class="scroll"><table class="orders"><thead><tr><th>Order</th><th class="hide-s">Visitor</th><th class="r">Value</th><th class="r">${name} counted</th><th class="r">Difference</th><th class="hide-s">Cause</th></tr></thead><tbody>
       ${list.slice(0, S.shown).map(o => { const d = Object.values(o[c + 1]).reduce((a, x) => a + x, 0), why = Object.keys(o[c + 1]); return html`<tr><td><b>${o[0]}</b><span class="sub">${clock(o[1])}</span></td><td class="hide-s">${D.regions[Object.keys(D.regions)[o[3]]]}<span class="sub">${D.choices[o[4]]}</span></td><td class="r">${euro(o[2], 2)}${o[5] ? html`<span class="sub">refunded</span>` : ""}</td><td class="r">${o[c]}</td><td class="r">${d ? (d > 0 ? "+" : "") + euro(d, 2) : ""}</td><td class="hide-s">${why.length ? why.map(k => badge(o[c + 1][k] > 0 ? "bad" : "", LABEL[S.tool][k])) : badge("good", "Matches", "check")}</td></tr>`; })}</tbody></table></div>
       ${list.length > S.shown ? html`<div class="more"><button type="button" class="btn" data-act="more" data-k="more">Show ${Math.min(200, list.length - S.shown)} more</button></div>` : ""}` : html`<div class="empty">${icon("search")}<b>No orders match</b></div>`}</section>`;
+  }
+  /* half-hour figures in steps of three hours; the test itself runs on every half hour */
+  function watchCard() {
+    const w = D.watch, n = 6, sums = []; for (let i = 0; i < w.slots.length; i += n) sums.push(w.slots.slice(i, i + n).reduce((a, x) => [a[0] + x[0], a[1] + x[1]], [0, 0]));
+    const top = Math.max(...sums.flat()) || 1, span = w.slots.length * w.size, X = h => (100 * h / span).toFixed(2) + "%", Y = v => 150 - 140 * v / top, pts = k => sums.map((x, i) => [(i + .5) * 700 / sums.length, Y(x[k])]), a = curve(pts(0)), b = curve(pts(1));
+    const long = h => h < 1 ? `${Math.round(h * 60)} minutes` : `${h % 1 ? h.toFixed(1) : h} hours`;
+    return html`<section class="card flush watch"><div class="card-head">${chip("clock", "Purchases against orders")}<span class="legend end"><i class="dot shop"></i>Orders with consent</span><span class="legend"><i class="dot"></i>GA4 purchases</span></div><div class="watch-in"><div class="flow-chart"><div class="area">${w.incidents.map(i => html`<span class="band" style="left:${X(i.from)};width:${X((i.to || span) - i.from)}"></span>`)}
+      <svg viewBox="0 0 700 150" preserveAspectRatio="none" aria-hidden="true"><path class="gridline" d="M0 150H700"/><path class="line shop" d="${a}"/><path class="line" d="${b}"/></svg></div><div class="days">${D.days.map(d => html`<span>${shortNight(d)}</span>`)}</div></div>
+      <ul class="caught">${w.incidents.length ? w.incidents.map(i => html`<li><span class="disc bad">${icon("triangle-alert")}</span><div><b>${i.says}</b><small>${i.since} to ${i.until || "now"}</small><small>Noticed after ${long(i.seen - i.from)}</small>${i.release ? html`<button type="button" class="link small" data-act="ticket" data-v="gtm:${i.release}">GTM ${i.release}</button>` : ""}</div></li>`) : html`<li><span class="disc">${icon("check")}</span><b>In step</b></li>`}</ul></div></section>`;
   }
   const csvCell = v => { let s = String(v); if (/^[=+@\t\r]/.test(s) || (/^-/.test(s) && !/^-\d+(\.\d+)?$/.test(s))) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
 
@@ -522,7 +579,7 @@
     const cur = D.tickets.find(t => t.fp === S.ticket), n = k => D.tickets.filter(t => t.status === k).length, rel = S.ticket.startsWith("gtm:") ? D.releases.find(r => "gtm:" + r.version === S.ticket) : null, back = D.nights.filter(x => x.cause);
     const lane = t => html`<div class="gl">${D.releases.map(r => html`<span class="rel ${bad(r.version) ? "bad" : ""}" style="left:${at(r.at)}"></span>`)}${spans(t).map(s => html`<s class="${s.k === "accepted" ? "accepted" : TONE[s.k]}" style="left:${at(s.from)};width:${(100 * (s.to - s.from) / WEEK).toFixed(2)}%"></s>`)}</div>`;
     return html`${head("Tickets", `${D.nights[0].night} to ${D.nights[D.nights.length - 1].night}`, seg("status", S.status, [["all", "All"], ["open", `Open ${n("open")}`], ["accepted", `Accepted ${n("accepted")}`], ["closed", `Closed ${n("closed")}`]], "Status"))}
-      ${back.map(x => { const r = D.releases.find(y => y.version === x.cause); return html`<button type="button" class="card alert" data-act="ticket" data-v="gtm:${r.version}"><span class="disc bad">${icon("rocket")}</span><span class="grow"><b>GTM ${r.version} brought back ${many(x.new.length, "issue")}</b><small>${r.name}, ${r.by}, ${r.when}</small></span>${icon("arrow-right")}</button>`; })}
+      ${back.map(x => { const r = D.releases.find(y => y.version === x.cause); return html`<button type="button" class="card alert" data-act="ticket" data-v="gtm:${r.version}"><span class="disc bad">${icon("rocket")}</span><span class="grow"><b>GTM ${r.version} brought back ${many(x.new.length, "issue")}</b><small>${r.name}, ${r.by}, ${r.when}</small></span>${r.status === "unapproved" ? badge("bad", "Not reviewed") : ""}${icon("arrow-right")}</button>`; })}
       <div class="split ${S.open ? "open" : ""}"><div class="pane"><section class="card flush"><table class="gantt"><thead><tr><th class="g-t">Ticket</th><th class="g"><div class="flags">${D.releases.map(r => html`<button type="button" class="flag ${bad(r.version) ? "bad" : ""}" style="left:${at(r.at)}" data-act="ticket" data-v="gtm:${r.version}" data-k="flag-${r.version}" aria-label="GTM ${r.version}, ${r.name}">${r.version}</button>`)}</div><div class="nights">${D.nights.map(x => html`<span>${x.night[0]}<b>${x.night.slice(1, 3)}</b></span>`)}</div></th></tr></thead><tbody>
       ${tickets.length ? tickets.map(t => html`<tr class="ev ${t.fp === S.ticket ? "on" : ""}" data-act="ticket" data-v="${t.fp}"><td><button type="button" class="link" data-act="ticket" data-v="${t.fp}" data-k="t-${t.fp}"><b>${cap1(t.title)}</b></button><span class="sub">${t.key} ${stateBadge(t)}</span></td><td class="g">${lane(t)}</td></tr>`) : html`<tr><td colspan="2" class="muted">No tickets here.</td></tr>`}</tbody></table>
       <div class="key"><span><i class="sw bad"></i>Critical</span><span><i class="sw high"></i>High</span><span><i class="sw warn"></i>Medium</span><span><i class="sw accepted"></i>Accepted</span></div></section></div>
@@ -536,22 +593,22 @@
       <p>${wordsFor(t.fp, t.fix).text || t.detail}</p><div class="fix"><span class="disc">${icon("wrench")}</span><p>${t.fix}</p></div>
       ${t.accepted ? html`<div class="well"><b>Accepted until ${t.accepted.until}</b><br>${t.accepted.reason}</div>` : ""}
       ${re || book.length ? html`<div class="links">${re ? html`<button type="button" data-act="ticket" data-v="gtm:${re.cause}">${icon("rocket")}<span>GTM ${re.cause}, ${D.releases.find(r => r.version === re.cause).name}</span></button>` : ""}${book.length ? html`<a href="#revenue">${icon("wallet")}<span>Orders off on ${book.map(r => r.day).join(", ")}</span></a>` : ""}</div>` : ""}
+      ${t.status === "open" && can("finding.accept") ? S.accept ? html`<div class="stack"><input class="field" maxlength="300" data-type="note" data-k="reason" value="${S.note}" placeholder="Why this can wait" aria-label="Reason"><label class="stack"><span class="small muted">Accept until</span><input class="field" type="date" id="until" value="2027-01-31" min="2026-12-08" max="2027-12-07"></label><button type="button" class="btn primary wide" data-act="accepted" data-k="accepted">Accept</button></div>` : html`<button type="button" class="btn wide" data-act="accept" data-k="accept">${icon("clock")}Accept for now</button>` : ""}
       <section><h3>History</h3>${timeline(t.history.map(h => [h.when, cap1(h.what)]))}</section>`;
   }
   function releaseSide(r) {
     const prev = r.version - 1, d = T.diff(D.containers[prev], D.containers[r.version]), hit = D.nights.find(n => n.cause === r.version);
-    return html`<header><span class="disc ${hit ? "bad" : ""}">${icon("rocket")}</span><div class="grow"><h2>GTM ${r.version}</h2><div class="small muted">${r.by}, ${r.when}</div></div>${closer}</header><p>${r.name}</p>${hit ? html`<div class="sevs">${badge("bad", `Brought back an issue on ${hit.night}`)}</div>` : ""}
+    return html`<header><span class="disc ${hit ? "bad" : ""}">${icon("rocket")}</span><div class="grow"><h2>GTM ${r.version}</h2><div class="small muted">${r.by}, ${r.when}</div></div>${closer}</header><p>${r.name}</p><div class="sevs">${r.change ? html`<a class="badge good" href="#container?change=${r.change}">Reviewed as ${r.change}</a>` : badge(...RELEASE[r.status])}${hit ? badge("bad", `Brought back an issue on ${hit.night}`) : ""}</div>
       <a class="btn wide" href="#container?base=${prev}&from=${r.version}">${icon("boxes")}Preview against GTM ${prev}</a>
       <section><h3>Changes</h3>${timeline(d.map(c => c.change === "changed" ? [`${c.from || "nothing"} → ${c.to || "nothing"}`, `${c.name}, ${c.field}`] : [`${cap1(c.kind)} ${c.change}`, c.name]))}</section>`;
   }
 
   /* ---------------------------------------------------------------- settings */
-  const A = D.admin, SVC = { Browser: "search", "GTM API": "boxes", "GA4 Data API": "send", "Meta Insights": "target", "Shop orders": "shopping-cart", Jira: "list-checks", Slack: "send", Claude: "wrench" };
+  const A = D.admin, SVC = { Browser: "search", "GTM API": "boxes", "GA4 Data API": "send", "Meta Insights": "target", Webhook: "plug", "Shop orders": "shopping-cart", Jira: "list-checks", Slack: "send", Claude: "wrench" };
   const card = (i, l, body, n) => html`<section class="card flush"><div class="card-head">${chip(i, l, n)}</div><div class="scroll">${body}</div></section>`;
   const TABS = {
-    plan: ["Tracking plan", () => html`${card("table-properties", "Events", html`<table><thead><tr><th>Event</th><th>Parameters</th><th class="hide-s">Once per</th></tr></thead><tbody>${Object.entries(D.plan.events).map(([k, e]) => html`<tr><td><b>${k}</b><span class="sub">${e.steps.map(pageName).join(", ")}</span></td><td class="wraps">${Object.entries(e.params).map(([p, t]) => html`<span class="badge" title="${t}">${p}</span>`)}</td><td class="hide-s">${e.once_per || ""}</td></tr>`)}</tbody></table>`, Object.keys(D.plan.events).length)}
-      ${card("ban", "Never sent", html`<div class="tagsline">${D.plan.pii_param_names.map(p => badge("bad", p))}</div>`)}`],
-    schedule: ["Schedule", () => card("calendar-clock", "Every night", html`<div class="list">${[["Nightly audit", String(A.settings.audit_hour).padStart(2, "0") + ":00 UTC"], ["Reconciliation", String(A.settings.recon_hour).padStart(2, "0") + ":00 UTC"], ["Flag a gap above", Math.round(100 * A.settings.recon_tolerance) + "%"], ["Alerts go to", A.settings.alert_channel], ["Ticket project", A.settings.ticket_project]].map(([k, v]) => html`<div><span class="grow">${k}</span><b class="num">${v}</b></div>`)}</div>`)],
+    plan: ["Tracking plan", () => planView()],
+    schedule: ["Schedule", () => card("calendar-clock", "Every night", html`<div class="list">${[["Nightly audit", String(A.settings.audit_hour).padStart(2, "0") + ":00 UTC"], ["Reconciliation", String(A.settings.recon_hour).padStart(2, "0") + ":00 UTC"], ["Purchase watch", A.settings.watch ? "Every 30 minutes" : "Off"], ["Flag a gap above", Math.round(100 * A.settings.recon_tolerance) + "%"], ["Alerts go to", A.settings.alert_channel], ["Ticket project", A.settings.ticket_project]].map(([k, v]) => html`<div><span class="grow">${k}</span><b class="num">${v}</b></div>`)}</div>`)],
     access: ["Access", () => html`${card("users", "People", html`<div class="list">${Object.values(A.users).map(u => html`<div><span class="avatar">${u.name.split(" ").map(x => x[0]).join("").slice(0, 2)}</span><b class="grow">${u.name}</b>${badge("accent", u.role)}</div>`)}</div>`)}
       ${card("shield-check", "Permissions", html`<table><thead><tr><th>Permission</th>${A.roles.roles.map(r => html`<th>${cap1(r)}</th>`)}</tr></thead><tbody>${Object.entries(A.roles.actions).map(([k, v]) => html`<tr><td><b>${k}</b></td>${v.map(x => html`<td><span class="state ${x ? "ok" : "off"}" role="img" aria-label="${x ? "Yes" : "No"}">${icon(x ? "check" : "minus")}</span></td>`)}</tr>`)}</tbody></table>`)}`],
     integrations: ["Integrations", () => html`<div class="grid g3">${A.integrations.map(i => html`<section class="card svc"><div class="card-head"><span class="disc">${icon(SVC[i.name] || "plug")}</span><h2>${i.name}</h2><span class="end">${badge(i.mode === "mock" ? "warn" : i.mode === "live" ? "good" : "", i.mode === "mock" ? "Mock" : cap1(i.mode))}</span></div><div class="value num">${i.calls}</div><div class="small muted">calls this week</div><div class="wraps">${i.env.map(e => html`<code>${e}</code>`)}</div></section>`)}</div>`],
@@ -559,6 +616,39 @@
     audit: ["Audit log", () => html`<section class="card flush"><div class="card-head">${chip("scroll-text", "Audit log", A.audit.length)}<span class="end">${A.verify.ok ? badge("good", "Hash chain intact", "check") : badge("bad", `Hash chain broken at entry ${A.verify.broken_at}`)}</span></div><div class="scroll"><table><thead><tr><th>Action</th><th>Target</th><th>Detail</th><th>Hash</th></tr></thead><tbody>${A.audit.map(e => html`<tr><td>${badge(e.action === "refused" ? "bad" : "", e.action)}<span class="sub nowrap">${e.actor}, ${e.at}</span></td><td>${e.target}</td><td>${Object.entries(e.detail || {}).filter(x => x[1] !== null).map(([k, v]) => `${k}: ${show(v)}`).join(", ")}</td><td class="nowrap"><code>${e.hash}</code></td></tr>`)}</tbody></table></div></section>`],
     logs: ["Logs", () => card("server", "Logs", html`<pre>${A.logs.map(l => JSON.stringify(l)).join("\n")}</pre>`)]
   };
+  /* ---------------------------------------------------------------- the tracking plan */
+  const TYPES = [["string", "Text"], ["number", "Number"], ["currency", "Currency"], ["items", "Items"]], copyOf = x => JSON.parse(JSON.stringify(x));
+  const planNow = () => S.plan || D.plan;
+  const editPlan = fn => { S.plan = S.plan || copyOf(D.plan); fn(S.plan); if (!S.visit && !H.planDiff(D.plan, S.plan).length) S.plan = null; };
+  const onEvent = fn => editPlan(p => fn(p.events[S.event]));
+  function planEffect(p) {
+    const cap = S.visit ? S.visit.cap : run(D.nights[D.nights.length - 1].shop, live(), "EEA/accept"), test = x => S.visit ? H.check(cap, x) : T.audit(cap, x), a = test(D.plan), b = test(p), k = f => [f.rule, f.step, f.event, f.title].join("|"), A2 = new Set(a.findings.map(k)), B = new Set(b.findings.map(k));
+    return { before: T.health(T.countOf(a.findings)), after: T.health(T.countOf(b.findings)), flags: b.findings.filter(f => !A2.has(k(f))), clears: a.findings.filter(f => !B.has(k(f))) };
+  }
+  function planView() {
+    const p = planNow(), names = Object.keys(p.events), lines = S.plan ? H.planDiff(D.plan, p) : [], edits = can("plan.edit");
+    if (!names.includes(S.event)) S.event = names[0];
+    return html`<div class="toolbar">${actAs()}<span class="push"></span><label class="btn" tabindex="0" role="button" data-act="open" data-k="learn">${icon("file-up")}Draft from a recording<input type="file" accept=".har,.json,application/json" data-on="learn" hidden></label><button type="button" class="btn" data-act="planFile">${icon("download")}Download</button></div>
+      <div class="split ${S.open ? "open" : ""}"><div class="pane">${S.plan ? planChanges(p, lines, edits) : ""}
+      <section class="card flush"><div class="card-head">${chip("table-properties", "Events", names.length)}<span class="small muted">${S.visit ? S.visit.cap.site : `Version ${S.planVersion}`}</span>${edits ? html`<span class="end add"><input class="field" maxlength="40" data-on="addEvent" data-k="addEvent" placeholder="Add an event" aria-label="Add an event"></span>` : ""}</div><table class="rowed"><thead><tr><th>Event</th><th>Parameters</th></tr></thead><tbody>${names.map(k => { const e = p.events[k]; return html`<tr class="ev ${k === S.event ? "on" : ""}" data-act="event" data-v="${k}"><td><button type="button" class="link" data-act="event" data-v="${k}" data-k="ev-${k}"><b>${k}</b></button><span class="sub">${e.steps.map(pageName).join(", ")}</span></td><td class="wraps">${Object.keys(e.params).map(x => badge("", x))}</td></tr>`; })}</tbody></table></section>
+      ${card("ban", "Never sent", html`<div class="tagsline">${p.pii_param_names.map(x => badge("bad", x))}</div>`)}
+      ${S.planLog.length ? card("clock", "Versions", html`<div class="list">${S.planLog.slice().reverse().map(v => html`<div><div class="grow"><b>Version ${v.version}</b><div class="small muted">${v.by}, ${v.lines.join(", ")}</div></div></div>`)}</div>`, S.planLog.length) : ""}</div>
+      ${panel(eventSide(p, edits))}</div>`;
+  }
+  function planChanges(p, lines, edits) {
+    const e = planEffect(p), li = (tone, i, f) => html`<li><span class="state ${tone}">${icon(i)}</span><span>${cap1(f.title)}</span></li>`, some = (l, tone, i, xs) => xs.length ? html`<section><h3>${l} <span class="muted">${xs.length}</span></h3><ul class="trace">${xs.slice(0, 6).map(f => li(tone, i, f))}${xs.length > 6 ? html`<li class="muted">and ${xs.length - 6} more</li>` : ""}</ul></section>` : "";
+    return html`<section class="card draft"><div class="card-head">${chip("scan-search", S.visit ? "Draft plan" : "Unsaved changes", S.visit ? undefined : lines.length)}<span class="end acts"><button type="button" class="btn sm" data-act="dropPlan" data-k="dropPlan">Discard</button>${S.visit || !edits ? "" : html`<button type="button" class="btn sm primary" data-act="savePlan" data-k="savePlan">Save version ${S.planVersion + 1}</button>`}</span></div>
+      <div class="draft-in"><section><h3>${S.visit ? "The recording under this plan" : "Changes"}</h3>${S.visit ? html`<p><b class="value">${e.after}</b></p><p class="small muted">health, ${many(Object.keys(p.events).length, "event")} planned</p>` : html`<ul class="trace">${lines.map(l => html`<li><span class="state off">${icon("wrench")}</span><span>${l}</span></li>`)}</ul>`}</section>
+      ${S.visit ? "" : html`<section><h3>Last audit under this plan</h3><p class="row"><b class="value">${e.before}</b>${e.after === e.before ? "" : html`${icon("arrow-right")}<b class="value">${e.after}</b>`}</p></section>`}${some("Would flag", "bad", "x", S.visit ? H.check(S.visit.cap, p).findings : e.flags)}${S.visit ? "" : some("Would clear", "ok", "check", e.clears)}</div></section>`;
+  }
+  function eventSide(p, edits) {
+    const k = S.event, e = p.events[k], pages = S.visit ? [...new Set(Object.values(p.events).flatMap(x => x.steps))] : Object.keys(PAGE), off = edits ? "" : "disabled";
+    return html`<header><span class="disc">${icon("tag")}</span><div class="grow"><h2>${k}</h2></div>${closer}</header>
+      <section><h3>Pages</h3><div class="picks">${pages.map(s => html`<label class="check"><input type="checkbox" data-on="page" data-v="${s}" data-k="pg-${s}" ${e.steps.includes(s) ? "checked" : ""} ${off}>${pageName(s)}</label>`)}</div></section>
+      <section><h3>Parameters</h3><div class="params">${Object.entries(e.params).map(([n, t]) => html`<div><b>${n}</b><select class="field" data-on="type" data-v="${n}" data-k="ty-${n}" aria-label="Type of ${n}" ${off}>${TYPES.map(([v, l]) => html`<option value="${v}" ${v === t ? "selected" : ""}>${l}</option>`)}</select>${edits ? html`<button type="button" class="tool" data-act="dropParam" data-v="${n}" aria-label="Remove ${n}">${icon("x")}</button>` : ""}</div>`)}${edits ? html`<input class="field" maxlength="40" data-on="addParam" data-k="addParam" placeholder="Add a parameter" aria-label="Add a parameter">` : ""}</div></section>
+      <label class="stack"><span class="small muted">Counted once per</span><select class="field" data-on="once" data-k="once" ${off}><option value="">Every hit counts</option>${Object.keys(e.params).filter(n => e.params[n] === "string").map(n => html`<option ${n === e.once_per ? "selected" : ""}>${n}</option>`)}</select></label>
+      ${edits && Object.keys(p.events).length > 1 ? html`<button type="button" class="btn wide" data-act="dropEvent" data-k="dropEvent">Remove the event</button>` : ""}`;
+  }
   const settingsView = () => html`${head("Settings", D.site, "")}<nav class="seg" aria-label="Settings">${Object.entries(TABS).map(([k, t]) => html`<a href="#settings/${k}" ${k === tab ? html`aria-current="page"` : ""}>${t[0]}</a>`)}</nav>${TABS[tab][1]()}`;
 
   /* ---------------------------------------------------------------- drawing and events */
@@ -568,8 +658,8 @@
     const a = document.activeElement, key = a && a.dataset ? a.dataset.k : null, sel = a && a.type === "search" ? a.selectionStart : null, scroll = {};
     document.querySelectorAll("[data-scroll],.seg").forEach((e, i) => { scroll[e.dataset.scroll || "seg" + i] = [e.scrollTop, e.scrollLeft]; });
     app.innerHTML = put(DRAW[view]());
-    document.querySelectorAll("[data-scroll],.seg").forEach((e, i) => { const was = scroll[e.dataset.scroll || "seg" + i]; if (render.view === view && was && !(e.dataset.scroll === "side" && render.pick !== S.pick + S.cell + S.ticket)) { e.scrollTop = was[0]; e.scrollLeft = was[1]; } else if (e.classList.contains("seg")) { const on = e.querySelector("[aria-pressed=true],[aria-current]"); if (on) e.scrollLeft = on.offsetLeft - e.offsetLeft - 60; } });
-    const count = { session: issues().length, monitor: D.tickets.filter(t => t.status === "open").length };
+    document.querySelectorAll("[data-scroll],.seg").forEach((e, i) => { const was = scroll[e.dataset.scroll || "seg" + i]; if (render.view === view && was && !(e.dataset.scroll === "side" && render.pick !== S.pick + S.cell + S.ticket + S.change + S.event)) { e.scrollTop = was[0]; e.scrollLeft = was[1]; } else if (e.classList.contains("seg")) { const on = e.querySelector("[aria-pressed=true],[aria-current]"); if (on) e.scrollLeft = on.offsetLeft - e.offsetLeft - 60; } });
+    const count = { session: issues().length, container: D.changes.filter(c => c.status === "review").length, monitor: D.tickets.filter(t => t.status === "open").length };
     document.getElementById("nav").innerHTML = put(NAV.map(([v, i]) => html`<a href="#${v}" ${v === view ? html`aria-current="page"` : ""}><span class="ico">${icon(i)}</span><span>${NAMES[v]}</span>${count[v] ? html`<span class="count" aria-label="${count[v]} open">${count[v]}</span>` : ""}</a>`));
     document.getElementById("gear").toggleAttribute("aria-current", view === "settings");
     document.title = `${NAMES[view]} · Tally`;
@@ -579,7 +669,7 @@
     const d = app.querySelector("dialog");
     if (d) { d.addEventListener("close", () => { if (S.dialog) ACT.shut(), render(); }); d.showModal(); if (S.harError) d.querySelector(".drop").focus(); }
     else if (render.dialog) { const e = app.querySelector("[data-k=audit]"); if (e) e.focus({ preventScroll: true }); }
-    render.dialog = S.dialog; render.view = view; render.pick = S.pick + S.cell + S.ticket; render.open = S.open;
+    render.dialog = S.dialog; render.view = view; render.pick = S.pick + S.cell + S.ticket + S.change + S.event; render.open = S.open;
     write();
   }
   const ACT = {
@@ -594,11 +684,34 @@
     fixall: () => { for (let i = 0; i < 40; i++) { const d = T.apply(start(), S.edits), f = T.lint(d, D.sessions[shopOf(base())]["EEA/accept"], D.plan).map(g => fixesFor(g, d)).find(Boolean); if (!f) break; edit(f[1]); } },
     undo: () => { S.redo.push(S.edits[S.edits.length - 1]); S.edits = S.edits.slice(0, -1); }, redo: () => { S.edits = S.edits.concat(S.redo.pop()); },
     download: () => { save("container.json", JSON.stringify(T.apply(start(), S.edits), null, 2), "application/json"); return false; },
+    mode: v => { S.mode = v; S.open = false; }, change: v => { S.change = v; S.open = true; S.note = ""; S.mode = "changes"; },
+    propose: () => {
+      if (S.title.trim().length < 3) { say("Name the change first"); return false; }
+      if (!can("change.propose")) { say(`${who(S.user)} can't propose changes`); return false; }
+      const from = D.containers[base()], draft = T.apply(start(), S.edits), p = T.preview(from, draft, D.sessions[shopOf(base())], D.plan, D.server, S.policy, D.mix), id = `C-${D.changes.length + 1}`, m = new Map(), brief = f => ({ severity: f.severity, title: f.title });
+      p.new_leaks.forEach(x => { const k = x.visitor + "|" + x.vendor; m.set(k, (m.get(k) || []).concat(x.event)); });
+      D.changes.push({ id, title: S.title.trim(), note: "", by: S.user, when: D.today, base: base(), status: "review", edits: S.file || S.from ? null : S.edits.slice(), draft, lines: T.diff(from, draft).map(lineOf),
+        effect: { verdict: { yes: "safe", ask: "check", no: "breaks" }[verdictOf(p, 1)[0]], fixed: p.fixed.map(brief), introduced: p.introduced.map(brief), leaks: [...m].map(([k, events]) => ({ visitor: k.split("|")[0], vendor: k.split("|")[1], events })), health: [p.before.health, p.after.health], purchases: [p.before.purchases_per_100, p.after.purchases_per_100] },
+        history: [{ when: D.today, what: `proposed by ${who(S.user)}` }] });
+      Object.assign(S, { title: "", mode: "changes", change: id, open: true }); say("Sent for review");
+    },
+    approve: () => { const c = D.changes.find(x => x.id === S.change), note = S.note.trim(); if (c.effect.verdict === "check" && !note) { say("Say how it was checked"); return false; } moveChange("approved", `approved by ${who(S.user)}${note ? ": " + note : ""}`); say("Approved"); },
+    sendback: () => { const note = S.note.trim(); if (!note) { say("Say why in the note"); const e = app.querySelector("[data-k=note]"); if (e) e.focus(); return false; } moveChange("rejected", `sent back by ${who(S.user)}: ${note}`); },
+    withdraw: () => moveChange("withdrawn", `withdrawn by ${who(S.user)}`),
+    exportChange: () => { const c = D.changes.find(x => x.id === S.change); save(`${c.id}.json`, JSON.stringify(c.draft || T.apply(D.containers[c.base], c.edits || []), null, 2), "application/json"); return false; },
+    accept: () => { S.accept = true; S.note = ""; }, accepted: () => {
+      const t = D.tickets.find(x => x.fp === S.ticket), until = document.getElementById("until").value, reason = S.note.trim();
+      if (!reason || !/^\d{4}-\d\d-\d\d$/.test(until)) { say(reason ? "Pick a date" : "Say why it can wait"); return false; }
+      Object.assign(t, { status: "accepted", accepted: { by: S.user, reason, until }, history: t.history.concat({ at: FIRST + WEEK, when: D.today, what: `risk accepted by ${who(S.user)} until ${until}` }) }); S.accept = false; S.note = "";
+    },
+    event: v => { S.event = v; S.open = true; }, dropParam: v => onEvent(e => { delete e.params[v]; if (e.once_per === v) delete e.once_per; }), dropEvent: () => editPlan(p => { delete p.events[S.event]; }),
+    dropPlan: () => { S.plan = S.visit = null; }, planFile: () => { save("tracking-plan.json", JSON.stringify(planNow(), null, 1), "application/json"); return false; },
+    savePlan: () => { const lines = H.planDiff(D.plan, S.plan); S.planVersion++; S.planLog.push({ version: S.planVersion, by: who(S.user), lines }); D.plan = S.plan; S.plan = null; caches.forEach(m => m.clear()); say(`Version ${S.planVersion} saved`); },
     tool: v => { S.tool = v; S.cause = null; S.shown = 50; }, day: v => { const i = Number(v), only = S.days.filter(Boolean).length === 1 && S.days[i], all = S.days.every(Boolean); S.days = only ? S.days.map(() => true) : all ? S.days.map((_, j) => j === i) : S.days.map((d, j) => j === i ? !d : d); S.shown = 50; },
     cause: v => { S.cause = S.cause === v ? null : v; S.shown = 50; }, more: () => { S.shown += 200; },
     csv: () => { const c = col(); save("orders.csv", [["order", "time", "region", "consent", "value", "refunded", "counted", "difference", "causes"], ...filtered().map(o => [o[0], clock(o[1]), D.regions[Object.keys(D.regions)[o[3]]], D.choices[o[4]], (o[2] / 100).toFixed(2), o[5] ? "yes" : "no", o[c], (Object.values(o[c + 1]).reduce((a, x) => a + x, 0) / 100).toFixed(2), Object.keys(o[c + 1]).join(" + ")])].map(r => r.map(csvCell).join(",")).join("\n") + "\n", "text/csv"); return false; },
     refunds: () => { save("refunds.ndjson", filtered().flatMap(o => (o[11] ? o[10] : []).map(([tx, cents]) => JSON.stringify({ client_id: o[11], events: [{ name: "refund", params: { transaction_id: tx, currency: D.plan.currency, value: cents / 100 } }] }) + "\n")).join(""), "application/x-ndjson"); return false; },
-    ticket: v => { S.ticket = v; S.open = true; if (view === "monitor") return; S.status = "all"; goTo = true; location.hash = "#monitor"; return false; }, openNight: v => {
+    ticket: v => { S.ticket = v; S.open = true; S.accept = false; if (view === "monitor") return; S.status = "all"; goTo = true; location.hash = "#monitor"; return false; }, openNight: v => {
       S.har = null; S.night = Number(v); S.pick = S.cell = null; S.base = D.nights[v].version; S.from = S.file = null; S.edits = []; S.redo = [];
       if (view !== "session" && view !== "consent") { location.hash = "#session?night=" + v; return false; }
     }
@@ -608,6 +721,11 @@
     policy: e => { S.policy[e.dataset.r] = e.value; }, base: e => { S.base = Number(e.value); if (S.from === S.base) S.from = null; S.edits = []; S.redo = []; }, from: e => { S.file = e.value === "file" ? S.file : null; S.from = Number(e.value) || null; S.edits = []; S.redo = []; },
     listen: e => edit([{ do: "listen", trigger: e.dataset.t, event: e.value }]), gpc: e => edit([{ do: "gpc", on: e.checked }]),
     default: e => { const d = Object.assign({}, T.defaults(T.apply(start(), S.edits).containerVersion, e.dataset.r, false), { [e.dataset.s]: e.value }); edit([Object.assign({ do: "default", region: e.dataset.r }, d)]); },
+    user: e => { S.user = e.value; S.accept = false; }, learn: e => { openDraft(e.files[0]); return false; },
+    page: e => onEvent(x => { const on = x.steps.filter(s => s !== e.dataset.v); if (e.checked) on.push(e.dataset.v); if (on.length) x.steps = Object.keys(PAGE).filter(s => on.includes(s)).concat(on.filter(s => !own(PAGE, s))); else say("An event needs a page"); }),
+    type: e => onEvent(x => { x.params[e.dataset.v] = e.value; if (x.once_per === e.dataset.v && e.value !== "string") delete x.once_per; }), once: e => onEvent(x => { if (e.value) x.once_per = e.value; else delete x.once_per; }),
+    addParam: e => { const n = e.value.trim(); if (!n) return false; if (!/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(n)) { say("Letters, digits and underscores"); return false; } onEvent(x => { if (!own(x.params, n)) x.params[n] = n === "currency" ? "currency" : n === "items" ? "items" : "string"; }); },
+    addEvent: e => { const n = e.value.trim(); if (!n) return false; if (!/^[a-z][a-z0-9_]{0,39}$/.test(n)) { say("Lower case, digits and underscores"); return false; } editPlan(p => { if (!own(p.events, n)) p.events[n] = { steps: [S.visit ? Object.values(p.events)[0].steps[0] : "home"], params: {} }; }); S.event = n; S.open = true; },
     file: e => { openFile(e.files[0]); return false; }, har: e => { openHar(e.files[0]); return false; }
   };
   async function openHar(f) {
@@ -615,14 +733,21 @@
     const turn = openHar.turn = (openHar.turn || 0) + 1, label = app.querySelector(".drop b");
     if (label) label.textContent = "Reading the file";
     try {
-      if (f.size > 2e8) throw new H.NotHar("That file is larger than 200 MB. Record a shorter visit.");
-      let har;
-      try { har = JSON.parse((await f.text()).replace(/^\uFEFF/, "")); } catch (e) { throw new H.NotHar("That is not a HAR file."); }
+      const har = await readHar(f);
       if (turn !== openHar.turn) return;
       openRecording(har, false);
       if (view === "session") return render();
       location.hash = "#session?from=file";
     } catch (e) { if (turn !== openHar.turn) return; S.dialog = true; S.harError = e instanceof H.NotHar ? e.message : "That file could not be read."; if (!["session", "overview"].includes(view)) location.hash = "#overview"; else render(); }
+  }
+  async function readHar(f) {
+    if (f.size > 2e8) throw new H.NotHar("That file is larger than 200 MB. Record a shorter visit.");
+    try { return JSON.parse((await f.text()).replace(/^\uFEFF/, "")); } catch (e) { throw new H.NotHar("That is not a HAR file."); }
+  }
+  async function openDraft(f) {
+    if (!f) return;
+    try { const cap = H.read(await readHar(f), D.plan), d = H.draft(cap, D.plan); S.visit = { cap }; S.plan = d.plan; S.event = null; S.open = false; render(); say(d.left_out.length ? `Left out as personal data: ${d.left_out.join(", ")}` : "Draft ready"); }
+    catch (e) { say(e instanceof H.NotHar ? e.message : "That file could not be read."); }
   }
   addEventListener("dragover", ev => { if (ev.dataTransfer && [...ev.dataTransfer.types].includes("Files")) ev.preventDefault(); });
   addEventListener("drop", ev => { const f = ev.dataTransfer && ev.dataTransfer.files[0]; if (!f) return; ev.preventDefault(); if (view === "container" && !/\.har$/i.test(f.name)) openFile(f); else openHar(f); });
@@ -647,7 +772,7 @@
     if (ACT[el.dataset.act](el.dataset.v) !== false) render();
   });
   document.addEventListener("change", ev => { const f = ON[ev.target.dataset.on]; if (f && f(ev.target) !== false) render(); });
-  document.addEventListener("input", ev => { const k = ev.target.dataset.on; if (k === "q" || k === "oq") { S[k] = ev.target.value; S.shown = 50; render(); } });
+  document.addEventListener("input", ev => { const k = ev.target.dataset.on; if (ev.target.dataset.type) { S[ev.target.dataset.type] = ev.target.value; return; } if (k === "q" || k === "oq") { S[k] = ev.target.value; S.shown = 50; render(); } });
   document.addEventListener("keydown", ev => {
     if (S.dialog && !(ev.target.dataset && ev.target.dataset.act === "open")) return;
     if (ev.key === "Tab" && !S.dialog && S.open && drawer()) {
@@ -669,7 +794,7 @@
       render();
       const now = document.activeElement; if (now && now.scrollIntoView) now.scrollIntoView({ block: "nearest" });
     } else if (ev.key === "/" && !/INPUT|SELECT/.test(b.tagName)) { const s = app.querySelector("input[type=search]"); if (s) { ev.preventDefault(); s.focus(); } }
-    else if (view === "container" && (ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "z") { const k = ev.shiftKey ? "redo" : "undo"; if (S[ev.shiftKey ? "redo" : "edits"].length) { ev.preventDefault(); ACT[k](); render(); } }
+    else if (view === "container" && (ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "z") { const k = ev.shiftKey ? "redo" : "undo"; if (S.mode === "edit" && S[ev.shiftKey ? "redo" : "edits"].length) { ev.preventDefault(); ACT[k](); render(); } }
   });
   const store = { get: () => { try { return localStorage.getItem("ta-theme"); } catch (e) { return null; } }, set: v => { try { localStorage.setItem("ta-theme", v); } catch (e) { /* private mode */ } } };
   const paint = () => { document.documentElement.dataset.theme = store.get() || "light"; };

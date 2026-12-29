@@ -55,7 +55,7 @@ def opened(path, width=1400, height=900):
 ROUTES = {"overview": "overview", "findings": "session", "finding/F-03": "session", "finding/G-01": "container", "timeline": "session", "funnel": "session", "meta": "session", "checklist": "session",
           "gtm": "container", "compare": "monitor", "monitoring": "monitor", "plan": "settings/plan", "admin": "settings/jobs", "session": "session", "consent": "consent", "container": "container",
           "revenue": "revenue", "monitor": "monitor", "settings/access": "settings/access", "settings/integrations": "settings/integrations", "settings/audit": "settings/audit",
-          "settings/logs": "settings/logs", "settings/schedule": "settings/schedule", "nope": "overview", "%E0%A4%A": "overview", "container?edits=[{]": "container", "settings/constructor": "settings/plan"}
+          "settings/logs": "settings/logs", "settings/schedule": "settings/schedule", "nope": "overview", "%E0%A4%A": "overview", "container?edits=[{]": "container", "container?view=changes": "container", "container?change=C-4": "container", "container?change=nope": "container", "settings/constructor": "settings/plan"}
 
 
 @pytest.mark.parametrize("width,height", [(1400, 900), (1024, 768), (390, 844)])
@@ -222,3 +222,85 @@ def test_revenue_and_monitor_flows(tmp_path, data):
         go(page, "monitor", ".gantt")
         page.click("[data-k=flag-42]")
         assert "agency copy" in page.inner_text(".side") and "Fri 4 Dec" in page.inner_text(".side")
+
+
+def test_a_change_goes_through_review(tmp_path, data):
+    with opened(build(tmp_path / "i.html", data)) as page:
+        text = lambda sel="#app": page.inner_text(sel)  # noqa: E731
+        go(page, "overview", ".hero")
+        page.click("text=Review the change")
+        page.wait_for_selector(".side >> text=Regional consent defaults")
+        # sending it back needs a reason; the author can't approve; someone with the right can
+        page.click("[data-k=sendback]")
+        assert "Say why" in text("#say") and "Waits for approval" in text(".side")
+        page.select_option("[data-on=user]", "kofi")
+        assert "Someone else has to approve" in text(".side") and page.locator("[data-k=approve]").count() == 0
+        page.select_option("[data-on=user]", "hana")
+        assert "Ines Moreau or Ravi" in text(".side") and page.locator("[data-k=approve]").count() == 0
+        page.select_option("[data-on=user]", "ines")
+        page.fill("[data-k=note]", "Agreed with legal <b>")
+        page.click("[data-k=approve]")
+        assert "agreed with legal <b>" in text(".side").lower() and "Approved" in text(".side")
+        with page.expect_download() as d:
+            page.click("[data-k=export]")
+        assert "US-CA" in read(d)
+        # a new one from the editor
+        page.click("[data-act=mode][data-v=edit]")
+        page.locator("[data-act=edit]").first.click()
+        page.click("[data-k=propose]")
+        assert "Name the change" in text("#say")
+        page.fill("[data-k=title]", "Pause one tag")
+        page.click("[data-k=propose]")
+        page.wait_for_selector(".side >> text=Pause one tag")
+        assert "this breaks something" in text(".side") and page.locator("[data-k=approve]").count() == 0 and page.evaluate("location.hash").endswith("change=C-5")
+        page.click("[data-k=withdraw]")
+        assert "Withdrawn" in text(".side")
+
+
+def test_editing_the_plan_shows_its_effect_and_reaches_the_audits(tmp_path, data):
+    from conftest import ROOT
+    with opened(build(tmp_path / "i.html", data)) as page:
+        text = lambda sel="#app": page.inner_text(sel)  # noqa: E731
+        go(page, "settings/plan", ".rowed")
+        page.click("[data-k=ev-begin_checkout]")
+        page.click(".side [aria-label='Remove currency']")
+        assert "begin_checkout: currency removed" in text(".draft") and "has no 'currency'" in text(".draft")
+        page.fill("[data-k=addParam]", "bad name")
+        page.keyboard.press("Enter")
+        assert "Letters" in text("#say") and page.locator(".params > div").count() == 2
+        page.click("[data-k=savePlan]")
+        assert "Version 2" in text() and page.locator(".draft").count() == 0
+        go(page, "session?list=issues&night=6", ".split")
+        assert "begin_checkout" not in text(".pane")
+        # someone without the right only reads
+        go(page, "settings/plan", ".rowed")
+        page.select_option("[data-on=user]", "kofi")
+        assert page.locator("[data-k=addEvent], [aria-label^='Remove ']").count() == 0 and page.locator(".side select").first.is_disabled()
+        page.select_option("[data-on=user]", "ines")
+        # a draft for another site, judged on its own recording
+        page.set_input_files("[data-on=learn]", str(ROOT / "samples" / "fernhill.har"))
+        page.wait_for_selector(".draft")
+        assert "fernhill.example" in text(".pane") and page.locator("[data-k=savePlan]").count() == 0
+        with page.expect_download() as d:
+            page.click("[data-act=planFile]")
+        assert json.loads(read(d))["events"]["purchase"]["once_per"] == "transaction_id"
+        page.click("[data-k=dropPlan]")
+        assert "Version 2" in text()
+
+
+def test_accepting_a_ticket_and_the_purchase_watch(tmp_path, data):
+    with opened(build(tmp_path / "i.html", data)) as page:
+        text = lambda sel="#app": page.inner_text(sel)  # noqa: E731
+        go(page, "monitor", ".gantt")
+        page.click("[data-act=status][data-v=open]")
+        page.locator("tr.ev button").first.click()
+        page.click("[data-k=accept]")
+        page.click("[data-k=accepted]")
+        assert "Say why" in text("#say")
+        page.fill("[data-k=reason]", "Fixed in the January release")
+        page.click("[data-k=accepted]")
+        assert "Fixed in the January release" in text(".side") and "Accepted until 2027-01-31" in text(".side")
+        go(page, "revenue", ".watch")
+        assert page.locator(".band").count() == 2 and "Noticed after 3.5 hours" in text(".watch")
+        page.click(".caught button")
+        page.wait_for_selector(".side >> text=Not reviewed")
