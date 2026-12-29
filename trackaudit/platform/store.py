@@ -25,8 +25,24 @@ SCHEMA = [
     "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at REAL NOT NULL)",
     "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)",
 ]
-# (version, table, column, declaration): columns added after the first release
-MIGRATIONS = [(8, "jobs", "lease_until", "REAL")]
+
+
+def _lease(db):
+    if "lease_until" not in {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}:
+        db.execute("ALTER TABLE jobs ADD COLUMN lease_until REAL")
+
+
+def _append_only(db):
+    for what in ("UPDATE", "DELETE"):
+        db.execute(f"CREATE TRIGGER IF NOT EXISTS audit_no_{what.lower()} BEFORE {what} ON audit BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END")
+
+
+def _deliveries(db):
+    db.execute("CREATE TABLE IF NOT EXISTS deliveries (id TEXT PRIMARY KEY, at REAL NOT NULL)")
+
+
+# What changed after the first release, in order. A step runs once, in the same transaction as its number.
+MIGRATIONS = [(8, _lease), (9, _append_only), (10, _deliveries)]
 
 
 class Conflict(Exception):
@@ -54,10 +70,13 @@ class Store:
             row = self.db.execute("SELECT version FROM schema_version").fetchone()
             if row is None:
                 self.db.execute("INSERT INTO schema_version VALUES (?)", (len(SCHEMA),))
-            for version, table, column, decl in MIGRATIONS:
-                if column not in {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}:
-                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
-                self.db.execute("UPDATE schema_version SET version=MAX(version, ?)", (version,))
+            done = self.db.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+            if done > MIGRATIONS[-1][0]:
+                raise RuntimeError(f"the database is at version {done}, newer than this release")
+            for version, step in MIGRATIONS:
+                if version > done:
+                    step(self.db)
+                    self.db.execute("UPDATE schema_version SET version=?", (version,))
 
     @contextlib.contextmanager
     def tx(self):
@@ -120,6 +139,28 @@ class Store:
             q, a = q + " AND status=?", a + [status]
         rows = self.x(q + " ORDER BY created_at, id LIMIT ?", a + [-1 if limit is None else limit]).fetchall()
         return [dict(json.loads(r["data"]), _status=r["status"], _version=r["version"]) for r in rows]
+
+    def page(self, collection, status=None, q="", limit=50, offset=0, newest=True):
+        """One page of records and how many there are in all. q looks in the stored text."""
+        where, a = "collection=?", [collection]
+        if status:
+            where, a = where + " AND status=?", a + [status]
+        if q:
+            like = q.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            where, a = where + " AND LOWER(data) LIKE ? ESCAPE '\\'", a + [f"%{like}%"]
+        order = "DESC" if newest else "ASC"
+        rows = self.x(f"SELECT * FROM records WHERE {where} ORDER BY created_at {order}, id {order} LIMIT ? OFFSET ?", a + [limit, offset]).fetchall()
+        total = self.x(f"SELECT COUNT(*) FROM records WHERE {where}", a).fetchone()[0]
+        return {"items": [dict(json.loads(r["data"]), _id=r["id"], _status=r["status"], _version=r["version"]) for r in rows], "total": total, "limit": limit, "offset": offset}
+
+    def drop(self, collection, id):
+        self.x("DELETE FROM records WHERE collection=? AND id=?", (collection, id))
+
+    def first_time(self, delivery):
+        """True once per delivery ID, so a webhook that is sent again does nothing."""
+        with self.tx():
+            self.x("DELETE FROM deliveries WHERE at<?", (self.clock() - 30 * 86400,))
+            return self.x("INSERT OR IGNORE INTO deliveries VALUES (?,?)", (delivery, self.clock())).rowcount == 1
 
     def counts(self, collection):
         return {r[0] or "none": r[1] for r in self.x("SELECT status, COUNT(*) FROM records WHERE collection=? GROUP BY status", (collection,))}
