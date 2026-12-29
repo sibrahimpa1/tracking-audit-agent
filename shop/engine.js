@@ -264,6 +264,8 @@
       return unquote(o).replace(new RegExp(plan.pii_patterns.email, "g"), m => mask(m)).replace(new RegExp(INTL.source, "g"), "+***");
     return mask(o);
   }
+  /* a plan made for page addresses can use * for one part */
+  function onStep(name, steps) { const parts = name.split("/"); return steps.some(s => s === name || (s.includes("*") && s.split("/").length === parts.length && s.split("/").every((a, i) => a === "*" || a === parts[i]))); }
   function audit(capture, plan) {
     const found = [], expected = plan.events, names = Object.keys(expected), seenTx = new Map(), seenHits = new Map();
     const add = (rule, severity, step, event, title, detail, fix, evidence) => found.push({ rule, severity, step, event, title, detail, fix, evidence: evidence || {} });
@@ -279,7 +281,7 @@
       });
       names.forEach(ev => {
         const spec = expected[ev];
-        if (spec.steps.includes(name) && !fired.includes(ev) && !found.some(f => f.rule === "misnamed_event" && f.step === name && f.title.endsWith(`'${ev}'`)))
+        if (onStep(name, spec.steps) && !fired.includes(ev) && !found.some(f => f.rule === "misnamed_event" && f.step === name && f.title.endsWith(`'${ev}'`)))
           add("missing_event", "high", name, ev, `'${ev}' never ${s.pushed ? "reaches GA4" : "fires"} on the ${name} step`, `The tracking plan expects '${ev}' on the ${name} step, but ${s.pushed ? "no tag sent it" : "the page pushed nothing with that name"}.`,
             `Add a GTM tag (or a dataLayer push in the site code) that sends '${ev}' with ${Object.keys(spec.params).join(", ")}.`, { fired_on_step: fired });
       });
@@ -443,6 +445,6 @@
     return Object.assign({ before, after }, r, { not_simulated, unchecked, safe: r.safe && !unchecked.length });
   }
 
-  const api = { createPage, simulate, received, unsupported, apply, diff, judge, allowed, audit, capi, lint, health, countOf, preview, redact, mask, isPii, typeOk, triggerEvent, param, table, defaults, needs, keyOf, BadEdit };
+  const api = { onStep, createPage, simulate, received, unsupported, apply, diff, judge, allowed, audit, capi, lint, health, countOf, preview, redact, mask, isPii, typeOk, triggerEvent, param, table, defaults, needs, keyOf, BadEdit };
   if (typeof module === "object" && module.exports) module.exports = api; else root.Tally = api;
 })(typeof globalThis === "object" ? globalThis : this);

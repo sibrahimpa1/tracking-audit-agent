@@ -40,6 +40,12 @@ def load_plan(path: Path = ROOT / "tracking_plan.json") -> dict:
     return json.loads(path.read_text())
 
 
+def on_step(name: str, steps: list) -> bool:
+    """Whether an event is planned on a page. A plan made for page addresses can use * for one part."""
+    parts = name.split("/")
+    return any(s == name or ("*" in s and len(s.split("/")) == len(parts) and all(a in ("*", b) for a, b in zip(s.split("/"), parts))) for s in steps)
+
+
 def _type_ok(value, kind: str, plan: dict) -> bool:
     if kind == "string":
         return isinstance(value, str) and value != ""
@@ -100,7 +106,7 @@ def audit(capture: dict, plan: dict | None = None) -> dict:
                         f"Rename '{ev}' to snake_case.", {"push": p})
         # 2. funnel coverage: planned events for this step that never fired
         for ev, spec in expected.items():
-            if name in spec["steps"] and ev not in fired:
+            if on_step(name, spec["steps"]) and ev not in fired:
                 misnamed = any(f.rule == "misnamed_event" and f.step == name and f.title.endswith(f"'{ev}'") for f in found)
                 if not misnamed:
                     add("missing_event", "high", name, ev, f"'{ev}' never {'reaches GA4' if 'pushed' in step else 'fires'} on the {name} step",
